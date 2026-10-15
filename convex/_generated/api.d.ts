@@ -22,6 +22,7 @@ import type * as typesafeCritique from "../typesafeCritique.js";
 import type * as typesafeItems from "../typesafeItems.js";
 import type * as typesafeOptimizer from "../typesafeOptimizer.js";
 import type * as typesafeRoles from "../typesafeRoles.js";
+import type * as users from "../users.js";
 
 import type {
   ApiFromModules,
@@ -44,6 +45,7 @@ declare const fullApi: ApiFromModules<{
   typesafeItems: typeof typesafeItems;
   typesafeOptimizer: typeof typesafeOptimizer;
   typesafeRoles: typeof typesafeRoles;
+  users: typeof users;
 }>;
 
 /**

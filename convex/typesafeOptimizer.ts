@@ -17,8 +17,18 @@ export interface ParsedOptimizerIntent {
 export const parseOptimizerPrompt = action({
   args: {
     prompt: v.string(),
+    anonId: v.optional(v.string()),
+    clerkId: v.optional(v.string()),
   },
-  handler: async (ctx, { prompt }): Promise<ParsedOptimizerIntent> => {
+  handler: async (ctx, { prompt, anonId, clerkId }): Promise<ParsedOptimizerIntent> => {
+    const quota = await ctx.runQuery(internal.users.checkGuestQuotaInternal, {
+      anonId,
+      clerkId,
+    })
+    if (!quota.allowed) {
+      throw new Error('FREE_LIMIT_EXCEEDED')
+    }
+
     const allChampions: any[] = await ctx.runQuery(
       internal.queries.getChampions,
       {

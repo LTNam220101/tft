@@ -6,6 +6,7 @@ import { api } from "../../convex/_generated/api";
 import { ACTIVE_SET_KEY } from "../../convex/gameConfig";
 import { buildTraitTooltipRows } from "../traitTooltip";
 import { getImageUrl } from "~/utils";
+import { GoogleIcon, useAppAuth } from "~/auth";
 
 const TITLE = "TFT Team Optimizer — T-Flex-T"
 const DESCRIPTION = "Suggest the best TFT team compositions from your chosen champions, emblems, and trait targets — an automated optimizer for TFT Set 17."
@@ -97,6 +98,17 @@ function HomeComponent() {
     const [selectionFilter, setSelectionFilter] = useState<number | null>(null);
     const [blockFilter, setBlockFilter] = useState<number | null>(null);
 
+    const {
+        isSignedIn,
+        user,
+        anonId,
+        remainingFreeUses,
+        freeUsesLimit,
+        consumeLocalUse,
+        markLimitReached,
+        openAuthModal,
+    } = useAppAuth();
+
     const suggest = useAction(api.optimizer.suggestTeams);
     const parsePrompt = useAction(api.typesafeOptimizer.parseOptimizerPrompt);
 
@@ -110,10 +122,15 @@ function HomeComponent() {
     const handleAiSearch = async (promptText?: string) => {
         const textToParse = (promptText ?? aiPrompt).trim();
         if (!textToParse) return;
+        if (!consumeLocalUse()) return;
         setAiParsing(true);
         setAiFeedback(null);
         try {
-            const parsed = await parsePrompt({ prompt: textToParse });
+            const parsed = await parsePrompt({
+                prompt: textToParse,
+                anonId: anonId || undefined,
+                clerkId: user?.id,
+            });
             setSelectedChampIds(parsed.mustHaveChampIds);
             setSelectedEmblemKeys(parsed.emblemIds);
             setTeamSize(parsed.teamSize);
@@ -131,10 +148,16 @@ function HomeComponent() {
                 mode: parsed.mode,
                 mustHaveChampIds: parsed.mustHaveChampIds,
                 blockedChampIds: [],
+                anonId: anonId || undefined,
+                clerkId: user?.id,
             });
             setResults(res);
         } catch (err) {
-            console.error("AI Search failed:", err);
+            if (String(err).includes("FREE_LIMIT_EXCEEDED")) {
+                markLimitReached();
+            } else {
+                console.error("AI Search failed:", err);
+            }
         } finally {
             setAiParsing(false);
             setLoading(false);
@@ -218,6 +241,7 @@ function HomeComponent() {
     };
 
     const handleOptimize = async () => {
+        if (!consumeLocalUse()) return;
         setLoading(true);
         setResults(null);
         try {
@@ -226,11 +250,17 @@ function HomeComponent() {
                 teamSize,
                 mode: optMode,
                 mustHaveChampIds: selectedChampIds,
-                blockedChampIds: blockedChampIds
+                blockedChampIds: blockedChampIds,
+                anonId: anonId || undefined,
+                clerkId: user?.id,
             });
             setResults(res);
         } catch (e) {
-            console.error(e);
+            if (String(e).includes("FREE_LIMIT_EXCEEDED")) {
+                markLimitReached();
+            } else {
+                console.error(e);
+            }
         } finally {
             setLoading(false);
         }
@@ -482,13 +512,50 @@ function HomeComponent() {
                             </div>
                         </section>
 
-                        <button
-                            onClick={handleOptimize}
-                            disabled={loading}
-                            className={`w-full py-4 bg-gradient-to-br font-black text-xl rounded-2xl shadow-xl transition-all disabled:opacity-50 active:scale-95 from-amber-400 to-amber-600 text-black shadow-amber-500/20 hover:from-amber-300 hover:to-amber-500`}
-                        >
-                            {loading ? "SEARCHING..." : "GENERATE TEAMS"}
-                        </button>
+                        <div className="space-y-3">
+                            <button
+                                onClick={handleOptimize}
+                                disabled={loading}
+                                className={`w-full py-4 bg-gradient-to-br font-black text-xl rounded-2xl shadow-xl transition-all disabled:opacity-50 active:scale-95 from-amber-400 to-amber-600 text-black shadow-amber-500/20 hover:from-amber-300 hover:to-amber-500 cursor-pointer`}
+                            >
+                                {loading ? "SEARCHING..." : "GENERATE TEAMS"}
+                            </button>
+
+                            {isSignedIn ? (
+                                <div className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-xs font-semibold text-emerald-300">
+                                    <span>✨</span>
+                                    <span>Đã đăng nhập — Sử dụng Optimizer không giới hạn</span>
+                                </div>
+                            ) : (
+                                <div
+                                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                                        (remainingFreeUses ?? freeUsesLimit) <= 0
+                                            ? "bg-red-500/10 border-red-500/30 text-red-200"
+                                            : "bg-white/[0.03] border-white/10 text-gray-300"
+                                    }`}
+                                >
+                                    <span className="font-semibold">
+                                        {(remainingFreeUses ?? freeUsesLimit) <= 0
+                                            ? `🔒 Đã hết ${freeUsesLimit} lượt miễn phí`
+                                            : `⚡ Còn ${remainingFreeUses ?? freeUsesLimit}/${freeUsesLimit} lượt miễn phí`}
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            openAuthModal(
+                                                (remainingFreeUses ?? freeUsesLimit) <= 0
+                                                    ? "limit_reached"
+                                                    : "manual",
+                                            )
+                                        }
+                                        className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-900 font-bold px-2.5 py-1 text-[11px] transition shrink-0 cursor-pointer"
+                                    >
+                                        <GoogleIcon className="w-3.5 h-3.5" />
+                                        <span>Đăng nhập</span>
+                                    </button>
+                                </div>
+                            )}
+                        </div>
                     </div>
 
                     {/* Champion Selection */}

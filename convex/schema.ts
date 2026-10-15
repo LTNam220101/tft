@@ -91,6 +91,22 @@ export const augment = v.object({
   effects: v.optional(v.record(v.string(), v.number())),
 })
 
+export const user = v.object({
+  clerkId: v.optional(v.string()),
+  tokenIdentifier: v.optional(v.string()),
+  email: v.optional(v.string()),
+  name: v.optional(v.string()),
+  imageUrl: v.optional(v.string()),
+  optimizerUsageCount: v.optional(v.number()),
+  lastSeenAt: v.optional(v.number()),
+})
+
+export const guestUsage = v.object({
+  anonId: v.optional(v.string()),
+  usageCount: v.optional(v.number()),
+  updatedAt: v.optional(v.number()),
+})
+
 export default defineSchema({
   champions: defineTable(champion).index('by_setKey_and_key', ['setKey', 'key']),
   traits: defineTable(trait).index('by_setKey_and_key', ['setKey', 'key']),
@@ -98,9 +114,16 @@ export default defineSchema({
   augments: defineTable(augment)
     .index('by_setKey_and_key', ['setKey', 'key'])
     .index('by_setKey_and_tier', ['setKey', 'tier']),
+  users: defineTable(user)
+    .index('by_clerkId', ['clerkId'])
+    .index('by_tokenIdentifier', ['tokenIdentifier']),
+  guestUsage: defineTable(guestUsage).index('by_anonId', ['anonId']),
 })
 
 export type Champion = Infer<typeof champion>
 export type Trait = Infer<typeof trait>
 export type Item = Infer<typeof item>
 export type Augment = Infer<typeof augment>
+export type User = Infer<typeof user>
+export type GuestUsage = Infer<typeof guestUsage>
+

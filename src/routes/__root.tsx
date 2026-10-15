@@ -9,6 +9,7 @@ import * as React from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import appCss from '~/styles/app.css?url'
 import { SpeedInsights } from '@vercel/speed-insights/react';
+import { HeaderAuthControls } from '~/auth';
 
 // const PLATFORMS = [
 //   { value: "vn2", label: "VN" },
@@ -154,6 +155,7 @@ function NavHeader() {
             Roll
           </Link>
         </nav>
+        <HeaderAuthControls />
         {/* <form onSubmit={handleSearch} className="ml-auto flex items-center gap-2">
           <input
             value={searchInput}

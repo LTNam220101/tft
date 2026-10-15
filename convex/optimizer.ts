@@ -33,6 +33,8 @@ export const suggestTeams = action({
     ),
     mustHaveChampIds: v.optional(v.array(v.string())), // IDs of champions to force include
     blockedChampIds: v.optional(v.array(v.string())), // IDs of champions to exclude
+    anonId: v.optional(v.string()),
+    clerkId: v.optional(v.string()),
   },
   handler: async (
     ctx,
@@ -42,8 +44,21 @@ export const suggestTeams = action({
       mode = 'deep',
       mustHaveChampIds = [],
       blockedChampIds = [],
+      anonId,
+      clerkId,
     },
   ) => {
+    const quota = await ctx.runMutation(
+      internal.users.consumeOptimizerUseInternal,
+      {
+        anonId,
+        clerkId,
+      },
+    )
+    if (!quota.allowed) {
+      throw new Error('FREE_LIMIT_EXCEEDED')
+    }
+
     const allChampions: any[] = await ctx.runQuery(
       internal.queries.getChampions,
       {
