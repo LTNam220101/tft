@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ArcadeRouteImport } from './routes/arcade'
 import { Route as BuilderRouteImport } from './routes/builder'
 import { Route as RollRouteImport } from './routes/roll'
 import { Route as SsoCallbackRouteImport } from './routes/sso-callback'
@@ -18,6 +19,11 @@ import { Route as PlayerNameTagRouteImport } from './routes/player.$name.$tag'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ArcadeRoute = ArcadeRouteImport.update({
+  id: '/arcade',
+  path: '/arcade',
   getParentRoute: () => rootRouteImport,
 } as any)
 const BuilderRoute = BuilderRouteImport.update({
@@ -43,6 +49,7 @@ const PlayerNameTagRoute = PlayerNameTagRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
   '/roll': typeof RollRoute
   '/sso-callback': typeof SsoCallbackRoute
@@ -50,6 +57,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
   '/roll': typeof RollRoute
   '/sso-callback': typeof SsoCallbackRoute
@@ -58,6 +66,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
   '/roll': typeof RollRoute
   '/sso-callback': typeof SsoCallbackRoute
@@ -65,12 +74,25 @@ export interface FileRoutesById {
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/builder' | '/roll' | '/sso-callback' | '/player/$name/$tag'
+  fullPaths:
+    | '/'
+    | '/arcade'
+    | '/builder'
+    | '/roll'
+    | '/sso-callback'
+    | '/player/$name/$tag'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/builder' | '/roll' | '/sso-callback' | '/player/$name/$tag'
+  to:
+    | '/'
+    | '/arcade'
+    | '/builder'
+    | '/roll'
+    | '/sso-callback'
+    | '/player/$name/$tag'
   id:
     | '__root__'
     | '/'
+    | '/arcade'
     | '/builder'
     | '/roll'
     | '/sso-callback'
@@ -79,6 +101,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ArcadeRoute: typeof ArcadeRoute
   BuilderRoute: typeof BuilderRoute
   RollRoute: typeof RollRoute
   SsoCallbackRoute: typeof SsoCallbackRoute
@@ -92,6 +115,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/arcade': {
+      id: '/arcade'
+      path: '/arcade'
+      fullPath: '/arcade'
+      preLoaderRoute: typeof ArcadeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/builder': {
@@ -127,6 +157,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ArcadeRoute: ArcadeRoute,
   BuilderRoute: BuilderRoute,
   RollRoute: RollRoute,
   SsoCallbackRoute: SsoCallbackRoute,

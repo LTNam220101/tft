@@ -8,8 +8,13 @@ import {
 import * as React from 'react'
 import type { QueryClient } from '@tanstack/react-query'
 import appCss from '~/styles/app.css?url'
+import hextechOverlayCss from '~/hextechOverlay/hextechOverlay.css?url'
 import { SpeedInsights } from '@vercel/speed-insights/react';
 import { HeaderAuthControls } from '~/auth';
+import {
+  HeaderHextechButton,
+  HextechOverlayProvider,
+} from '~/hextechOverlay/HextechOverlaySystem';
 
 // const PLATFORMS = [
 //   { value: "vn2", label: "VN" },
@@ -69,6 +74,7 @@ export const Route = createRootRouteWithContext<{
     ],
     links: [
       { rel: 'stylesheet', href: appCss },
+      { rel: 'stylesheet', href: hextechOverlayCss },
       { rel: 'canonical', href: SITE_URL },
       {
         rel: 'apple-touch-icon',
@@ -154,31 +160,17 @@ function NavHeader() {
           >
             Roll
           </Link>
+          <Link
+            to="/arcade"
+            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
+          >
+            Arcade 3D
+          </Link>
         </nav>
-        <HeaderAuthControls />
-        {/* <form onSubmit={handleSearch} className="ml-auto flex items-center gap-2">
-          <input
-            value={searchInput}
-            onChange={e => setSearchInput(e.target.value)}
-            placeholder="GnoulMan#VN1"
-            className="w-44 rounded border border-white/10 bg-white/5 px-3 py-1.5 text-sm text-gray-200 placeholder-gray-600 focus:border-amber-500/50 focus:outline-none"
-          />
-          <select
-            value={platform}
-            onChange={e => setPlatform(e.target.value)}
-            className="rounded border border-white/10 bg-[#07070c] px-2 py-1.5 text-sm text-gray-300 focus:outline-none"
-          >
-            {PLATFORMS.map(p => (
-              <option key={p.value} value={p.value}>{p.label}</option>
-            ))}
-          </select>
-          <button
-            type="submit"
-            className="rounded bg-amber-500 px-3 py-1.5 text-sm font-semibold text-black hover:bg-amber-400"
-          >
-            Search
-          </button>
-        </form> */}
+        <div className="ml-auto flex items-center gap-3">
+          <HeaderHextechButton />
+          <HeaderAuthControls />
+        </div>
       </div>
     </header>
   );
@@ -191,8 +183,10 @@ function RootDocument({ children }: { children: React.ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <NavHeader />
-        {children}
+        <HextechOverlayProvider>
+          <NavHeader />
+          {children}
+        </HextechOverlayProvider>
         <Scripts />
       </body>
       <SpeedInsights />

@@ -1,0 +1,182 @@
+[
+  {
+    "id": "PetPenguKnight",
+    "nameVi": "Pengu Hiệp Sĩ",
+    "nameEn": "Featherknight Pengu",
+    "model": "PetPenguKnight.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetChoncc",
+    "nameVi": "Choncc",
+    "nameEn": "Choncc",
+    "model": "PetChoncc.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetAoShin",
+    "nameVi": "Ao Shin",
+    "nameEn": "Ao Shin",
+    "model": "PetAoShin.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetBallDragon",
+    "nameVi": "Dango",
+    "nameEn": "Dango",
+    "model": "PetBallDragon.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetPoro",
+    "nameVi": "Poro",
+    "nameEn": "Poro",
+    "model": "PetPoro.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetDuckBill",
+    "nameVi": "Mỏ Vịt",
+    "nameEn": "Duckbill",
+    "model": "PetDuckBill.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetUmbra",
+    "nameVi": "Umbra Hắc Long",
+    "nameEn": "Umbra",
+    "model": "PetUmbra.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetSgShisa",
+    "nameVi": "Shisa Vệ Binh",
+    "nameEn": "Star Guardian Shisa",
+    "model": "PetSgShisa.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetChibiAhri",
+    "nameVi": "Ahri Tí Nị",
+    "nameEn": "Chibi Ahri",
+    "model": "PetChibiAhri.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetChibiYasuo",
+    "nameVi": "Yasuo Tí Nị",
+    "nameEn": "Chibi Yasuo",
+    "model": "PetChibiYasuo.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetChibiJinx",
+    "nameVi": "Jinx Tí Nị",
+    "nameEn": "Chibi Jinx",
+    "model": "PetChibiJinx.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  },
+  {
+    "id": "PetTFTAvatar",
+    "nameVi": "Thủy Thần",
+    "nameEn": "River Sprite",
+    "model": "PetTFTAvatar.glb",
+    "clips": [
+      "idle",
+      "run",
+      "joke",
+      "taunt",
+      "dance",
+      "laugh",
+      "celebrate"
+    ]
+  }
+]

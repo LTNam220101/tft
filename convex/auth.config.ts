@@ -2,9 +2,9 @@
 // uncomment the provider entry below to enable server-side Clerk JWT verification.
 export default {
   providers: [
-    // {
-    //   domain: process.env.CLERK_JWT_ISSUER_DOMAIN,
-    //   applicationID: 'convex',
-    // },
+    {
+      domain: process.env.CLERK_JWT_ISSUER_DOMAIN,
+      applicationID: 'convex',
+    },
   ],
 }
