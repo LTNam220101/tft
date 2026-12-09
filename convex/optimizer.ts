@@ -69,11 +69,6 @@ export const suggestTeams = action({
       : allChampions
     const traitMap = new Map(traits.map((t) => [t.key || t._id, t]))
 
-    // Filter out locked champions (where isLocked is true) AND blocked champions
-    const champions = availableRoster.filter(
-      (c: any) => c.isLocked !== true && !blockedChampIds.includes(c._id),
-    )
-
     // Find the mandatory champions
     const lockedInChamps = availableRoster.filter((c) =>
       mustHaveChampIds.includes(c._id),
@@ -81,6 +76,15 @@ export const suggestTeams = action({
     const initialSlots = lockedInChamps.reduce((sum, champ) => sum + getChampionSlotCost(champ), 0)
     const targetSlots = findingSmeech ? SMEECH_UNLOCK.level : Math.max(teamSize, initialSlots)
     if (initialSlots > targetSlots) return []
+
+    const blockedIds = new Set(blockedChampIds)
+    // Seven-cost units can only enter through the mandatory picks above.
+    // Other Set 19 unlocks remain eligible once their required level is met.
+    const champions = availableRoster.filter((c) =>
+      !blockedIds.has(c._id) &&
+      c.cost !== 7 &&
+      (c.isLocked !== true || (isSet19 && (c.unlock?.level ?? 0) <= targetSlots)),
+    )
 
     // Map each emblem ID to its corresponding trait key
     const emblemTraitKeys = emblemIds

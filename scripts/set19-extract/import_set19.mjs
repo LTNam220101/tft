@@ -1,7 +1,12 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, rm } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { join } from 'node:path';
 import { ConvexHttpClient } from 'convex/browser';
 import { makeFunctionReference } from 'convex/server';
+
+const run = promisify(execFile);
 
 const SET_KEY = 'TFTSet19';
 const CDN = 'https://ddragon.leagueoflegends.com/cdn';
@@ -26,6 +31,48 @@ function readLocalTarget() {
     throw new Error('--apply requires a local Convex HTTP URL and admin key (CONVEX_SELF_HOSTED_URL / CONVEX_SELF_HOSTED_ADMIN_KEY)');
   }
   return { url: url.origin, adminKey };
+}
+
+/**
+ * Applies the payload to a cloud dev deployment via `npx convex run`, so the CLI's own login
+ * session handles auth (no admin key needed, and no payload-as-argv size limit): writes the
+ * payload as a bundled JSON data file plus a throwaway internalAction that forwards it to
+ * `mutations/seed:insertAll`, runs it with `--push`, then removes both temp files.
+ * `dir` must be a Convex project directory already configured (`.env.local`) for that deployment.
+ */
+async function applyCloud(dir, payload, refreshing) {
+  const convexDir = join(dir, 'convex');
+  const dataFile = join(convexDir, '_set19SeedData.generated.json');
+  const runnerFile = join(convexDir, '_set19SeedRunner.ts');
+  await writeFile(dataFile, JSON.stringify(payload));
+  await writeFile(runnerFile, [
+    "import { internalAction } from './_generated/server';",
+    "import { internal, api } from './_generated/api';",
+    "import { v } from 'convex/values';",
+    "import data from './_set19SeedData.generated.json';",
+    '',
+    'export const run = internalAction({',
+    '  args: { archivedOnly: v.boolean() },',
+    '  returns: v.any(),',
+    '  handler: async (ctx, { archivedOnly }) => {',
+    '    if (!archivedOnly) {',
+    '      const active = await ctx.runQuery(api.sets.getActive, {});',
+    '      if (active?.setKey !== (data as any).setKey) throw new Error("--refresh-active requires Set 19 to be active");',
+    '    }',
+    '    return ctx.runMutation(internal.mutations.seed.insertAll, { ...(data as any), archivedOnly });',
+    '  },',
+    '});',
+    '',
+  ].join('\n'));
+  try {
+    const { stdout } = await run('npx', [
+      'convex', 'run', '_set19SeedRunner:run', JSON.stringify({ archivedOnly: !refreshing }), '--push', '--typecheck', 'disable',
+    ], { cwd: dir });
+    return stdout;
+  } finally {
+    await rm(dataFile, { force: true });
+    await rm(runnerFile, { force: true });
+  }
 }
 
 function indexRows(snapshot, table) {
@@ -138,9 +185,15 @@ function buildPayload(snapshot, catalogs, base) {
 
 async function main() {
   const { values } = parseArgs({
-    options: { snapshot: { type: 'string' }, apply: { type: 'boolean' }, 'refresh-active': { type: 'boolean' } },
+    options: {
+      snapshot: { type: 'string' }, apply: { type: 'boolean' }, 'refresh-active': { type: 'boolean' },
+      'cloud-dir': { type: 'string' },
+    },
   });
-  if (values['refresh-active'] && !values.apply) throw new Error('--refresh-active requires --apply');
+  if (values.apply && values['cloud-dir']) throw new Error('--apply and --cloud-dir are mutually exclusive');
+  if (values['refresh-active'] && !values.apply && !values['cloud-dir']) {
+    throw new Error('--refresh-active requires --apply or --cloud-dir');
+  }
   const target = values.apply ? readLocalTarget() : undefined;
   const input = values.snapshot ?? new URL('./set19-tft-tools.json', import.meta.url);
   const snapshot = JSON.parse(await readFile(input, 'utf8'));
@@ -156,6 +209,12 @@ async function main() {
   })));
   const payload = buildPayload(snapshot, catalogs, base);
   const counts = Object.fromEntries(['champions', 'traits', 'items', 'augments'].map((table) => [table, payload[table].length]));
+  const refreshing = values['refresh-active'] === true;
+  if (values['cloud-dir']) {
+    const result = await applyCloud(values['cloud-dir'], payload, refreshing);
+    console.log(`Imported ${refreshing ? 'active' : 'archived'} Set 19 snapshot.`, counts, result);
+    return;
+  }
   if (!target) {
     console.log('Validated Set 19 snapshot; no database writes.', counts);
     return;
@@ -163,7 +222,6 @@ async function main() {
   const client = new ConvexHttpClient(target.url);
   client.setAdminAuth(target.adminKey);
   const active = await client.query(makeFunctionReference('sets:getActive'), {});
-  const refreshing = values['refresh-active'] === true;
   if (refreshing && active?.setKey !== SET_KEY) throw new Error('--refresh-active requires Set 19 to be active');
   const result = await client.function(makeFunctionReference('mutations/seed:insertAll'), undefined, {
     ...payload, archivedOnly: !refreshing,

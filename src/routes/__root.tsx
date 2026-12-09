@@ -136,11 +136,11 @@ function NavHeader() {
 
   return (
     <header className="sticky top-0 z-50 border-b border-white/5 bg-[#07070c]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 sm:flex-nowrap">
         <Link to="/" className="text-xl font-black tracking-tight text-amber-400 shrink-0">
           T-Flex-T
         </Link>
-        <nav className="flex items-center gap-1 ml-4">
+        <nav className="order-last flex basis-full flex-wrap items-center sm:order-none sm:ml-4 sm:basis-auto sm:flex-nowrap sm:gap-1">
           <Link
             to="/"
             className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
