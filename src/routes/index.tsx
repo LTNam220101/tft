@@ -3,10 +3,9 @@ import { createPortal } from "react-dom";
 import { createFileRoute } from '@tanstack/react-router'
 import { useAction, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { ACTIVE_SET_KEY } from "../../convex/gameConfig";
+import { COLLAB_TRAIT_ID, SMEECH_UNLOCK, getChampionSlotCost, getSetLabel } from "../../convex/gameRules";
 import { buildTraitTooltipRows } from "../traitTooltip";
 import { getImageUrl } from "~/utils";
-import { GoogleIcon, useAppAuth } from "~/auth";
 
 const TITLE = "TFT Team Optimizer — T-Flex-T"
 const DESCRIPTION = "Suggest the best TFT team compositions from your chosen champions, emblems, and trait targets — an automated optimizer for TFT Set 17."
@@ -28,6 +27,18 @@ export const Route = createFileRoute('/')({
 })
 
 type TraitTooltipPlacement = "iconRow" | "pillRow";
+
+type ChampionUnlockNote = { name?: string; isLocked?: boolean; unlock?: { level?: number; conditions: Array<string> } };
+
+function championTitle(champ: ChampionUnlockNote): string | undefined {
+    if (!champ.isLocked) return champ.name;
+    const level = champ.unlock?.level ? ` (Lv.${champ.unlock.level}+)` : "";
+    return [`${champ.name ?? "Champion"} — Unlock required${level}`, ...(champ.unlock?.conditions ?? [])].join("\n");
+}
+
+function UnlockBadge() {
+    return <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 z-[2] rounded bg-gray-950/90 px-1 text-[10px] text-white ring-1 ring-white/20">🔒</span>;
+}
 
 /** Renders in `document.body` with fixed coords — always on top of board stacking contexts. */
 function TraitResultTooltipPortal({
@@ -87,27 +98,24 @@ function TraitResultTooltipPortal({
 }
 
 function HomeComponent() {
-    const items = useQuery(api.queries.getItems, { setKey: ACTIVE_SET_KEY }) || [];
-    const allChampions = useQuery(api.queries.listChampions, { setKey: ACTIVE_SET_KEY }) || [];
+    const activeSet = useQuery(api.sets.getActive);
+    const isSet19 = activeSet?.setKey === "TFTSet19";
+    const championCosts = isSet19 ? [1, 2, 3, 4, 5, 7] : [1, 2, 3, 4, 5];
+    const items = useQuery(api.queries.getItems, {}) || [];
+    const allChampions = useQuery(api.queries.listChampions, {}) || [];
 
     const [selectedEmblemKeys, setSelectedEmblemKeys] = useState<string[]>([]);
     const [selectedChampIds, setSelectedChampIds] = useState<string[]>([]);
     const [blockedChampIds, setBlockedChampIds] = useState<string[]>([]);
     const [teamSize, setTeamSize] = useState(9);
     const [optMode, setOptMode] = useState<"wide" | "deep" | "bronze">("wide");
+    const [collabChampionIds, setCollabChampionIds] = useState<Array<string>>([]);
+    const [unlockSmeech, setUnlockSmeech] = useState(false);
+    const findingSmeech = isSet19 && unlockSmeech;
+    const searchLevel = findingSmeech ? SMEECH_UNLOCK.level : teamSize;
+    const smeechId = allChampions.find((champ) => champ.key === SMEECH_UNLOCK.championKey)?._id;
     const [selectionFilter, setSelectionFilter] = useState<number | null>(null);
     const [blockFilter, setBlockFilter] = useState<number | null>(null);
-
-    const {
-        isSignedIn,
-        user,
-        anonId,
-        remainingFreeUses,
-        freeUsesLimit,
-        consumeLocalUse,
-        markLimitReached,
-        openAuthModal,
-    } = useAppAuth();
 
     const suggest = useAction(api.optimizer.suggestTeams);
     const parsePrompt = useAction(api.typesafeOptimizer.parseOptimizerPrompt);
@@ -122,19 +130,16 @@ function HomeComponent() {
     const handleAiSearch = async (promptText?: string) => {
         const textToParse = (promptText ?? aiPrompt).trim();
         if (!textToParse) return;
-        if (!consumeLocalUse()) return;
         setAiParsing(true);
         setAiFeedback(null);
         try {
-            const parsed = await parsePrompt({
-                prompt: textToParse,
-                anonId: anonId || undefined,
-                clerkId: user?.id,
-            });
-            setSelectedChampIds(parsed.mustHaveChampIds);
+            const parsed = await parsePrompt({ prompt: textToParse });
+            const forcedIds = findingSmeech ? parsed.mustHaveChampIds.filter((id) => id !== smeechId) : parsed.mustHaveChampIds;
+            const parsedMode = isSet19 && parsed.mode === "bronze" ? "wide" : parsed.mode;
+            setSelectedChampIds(forcedIds);
             setSelectedEmblemKeys(parsed.emblemIds);
             setTeamSize(parsed.teamSize);
-            setOptMode(parsed.mode);
+            setOptMode(parsedMode);
             setAiFeedback({
                 summary: parsed.summary,
                 confidence: parsed.confidence,
@@ -144,20 +149,16 @@ function HomeComponent() {
             setResults(null);
             const res = await suggest({
                 emblemIds: parsed.emblemIds,
-                teamSize: parsed.teamSize,
-                mode: parsed.mode,
-                mustHaveChampIds: parsed.mustHaveChampIds,
+                teamSize: findingSmeech ? SMEECH_UNLOCK.level : parsed.teamSize,
+                mode: parsedMode,
+                mustHaveChampIds: forcedIds,
                 blockedChampIds: [],
-                anonId: anonId || undefined,
-                clerkId: user?.id,
+                collabChampionIds: isSet19 ? collabChampionIds : undefined,
+                unlockSmeech: findingSmeech,
             });
             setResults(res);
         } catch (err) {
-            if (String(err).includes("FREE_LIMIT_EXCEEDED")) {
-                markLimitReached();
-            } else {
-                console.error("AI Search failed:", err);
-            }
+            console.error("AI Search failed:", err);
         } finally {
             setAiParsing(false);
             setLoading(false);
@@ -195,8 +196,7 @@ function HomeComponent() {
     const selectedChampSlots = useMemo(() => {
         return selectedChampIds.reduce((sum, id) => {
             const champ = allChampions.find(c => c._id === id);
-            const isElder = champ?.key === 'DA_18_ElderDragon' || champ?.name?.toLowerCase().includes('elder dragon');
-            return sum + (isElder ? 2 : 1);
+            return sum + getChampionSlotCost(champ);
         }, 0);
     }, [selectedChampIds, allChampions]);
 
@@ -241,26 +241,21 @@ function HomeComponent() {
     };
 
     const handleOptimize = async () => {
-        if (!consumeLocalUse()) return;
         setLoading(true);
         setResults(null);
         try {
             const res = await suggest({
                 emblemIds: selectedEmblemKeys,
-                teamSize,
+                teamSize: searchLevel,
                 mode: optMode,
                 mustHaveChampIds: selectedChampIds,
                 blockedChampIds: blockedChampIds,
-                anonId: anonId || undefined,
-                clerkId: user?.id,
+                collabChampionIds: isSet19 ? collabChampionIds : undefined,
+                unlockSmeech: findingSmeech,
             });
             setResults(res);
         } catch (e) {
-            if (String(e).includes("FREE_LIMIT_EXCEEDED")) {
-                markLimitReached();
-            } else {
-                console.error(e);
-            }
+            console.error(e);
         } finally {
             setLoading(false);
         }
@@ -278,11 +273,16 @@ function HomeComponent() {
         <div className="min-h-screen bg-[#0a0a0f] text-gray-100 font-sans p-4 md:p-8">
             <header className="max-w-6xl mx-auto mb-10 text-center">
                 <h1 className="text-4xl md:text-6xl font-black bg-gradient-to-r from-yellow-400 via-amber-500 to-amber-700 bg-clip-text text-transparent mb-4 tracking-tight">
-                    TFT SET 18 OPTIMIZER
+                    {getSetLabel(activeSet?.setKey).toUpperCase()} OPTIMIZER
                 </h1>
                 <p className="text-gray-400 text-lg max-w-2xl mx-auto mb-6">
                     Select your emblems and discover the most powerful board combinations.
                 </p>
+                {isSet19 && (
+                    <p className="mb-5 text-sm text-amber-200/80">
+                        Prismatic Tour preview: champions are evaluated at 1★. Choose this game's Collab champions below. Sona's chosen band, Seraphine evolutions and Prismatic quests are not simulated.
+                    </p>
+                )}
 
                 {/* AI Natural Language Prompt Search */}
                 <div className="max-w-3xl mx-auto bg-gradient-to-b from-[#1c1b2b] to-[#12121c] p-4 rounded-2xl border border-amber-500/30 shadow-2xl backdrop-blur-md">
@@ -301,7 +301,7 @@ function HomeComponent() {
                                 type="text"
                                 value={aiPrompt}
                                 onChange={(e) => setAiPrompt(e.target.value)}
-                                placeholder="Enter prompt (e.g. 'Play around Ahri 8 Sorcerers, tanky frontline', 'Bronze for Life level 8 flex', 'Fast 8 wide flex')..."
+                                placeholder="Enter a prompt (e.g. 'Play around Ahri, tanky frontline' or 'Fast 8 wide flex')..."
                                 className="w-full pl-12 pr-4 py-3 bg-[#0c0c14] border border-white/10 rounded-xl text-sm text-gray-200 placeholder-gray-500 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 transition"
                             />
                         </div>
@@ -329,7 +329,7 @@ function HomeComponent() {
                         <span className="text-gray-500">Quick suggestions:</span>
                         {[
                             "Play around Ahri, solid frontline",
-                            "Bronze for Life level 8 flex",
+                            ...(isSet19 ? [] : ["Bronze for Life level 8 flex"]),
                             "Fast 8 wide flex composition",
                             "Sett carry reroll level 8",
                         ].map((chip) => (
@@ -459,7 +459,7 @@ function HomeComponent() {
                             </div>
 
                             {/* Float button: Bronze for Life (only appears when Wide strategy is selected) */}
-                            {(optMode === "wide" || optMode === "bronze") && (
+                            {!isSet19 && (optMode === "wide" || optMode === "bronze") && (
                                 <div className="mt-3 flex justify-center animate-in fade-in slide-in-from-top-1 duration-200">
                                     <button
                                         type="button"
@@ -484,10 +484,30 @@ function HomeComponent() {
                                 </div>
                             )}
 
-                            {optMode === "bronze" && (
+                            {!isSet19 && optMode === "bronze" && (
                                 <p className="text-[11px] text-gray-400 mt-2 px-1 leading-relaxed animate-in fade-in duration-200">
                                     💡 <strong className="text-amber-300">Bronze for Life</strong>: Heavily scores non-unique traits active at their lowest (Bronze) tier, penalizes higher tiers. Unique traits are not penalized.
                                 </p>
+                            )}
+                            {isSet19 && (
+                                <div className="mt-3 space-y-2">
+                                    <button
+                                        type="button"
+                                        aria-pressed={findingSmeech}
+                                        disabled={loading || aiParsing}
+                                        className={`w-full rounded-xl border px-3 py-2 text-sm font-bold transition-colors ${findingSmeech ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200" : "border-white/10 bg-gray-800/70 text-gray-300 hover:text-white"}`}
+                                        onClick={() => {
+                                            setUnlockSmeech(!findingSmeech);
+                                            if (!findingSmeech) setSelectedChampIds((ids) => ids.filter((id) => id !== smeechId));
+                                            setResults(null);
+                                        }}
+                                    >
+                                        Unlock Smeech {findingSmeech ? "· Active" : ""}
+                                    </button>
+                                    <p className="text-xs text-gray-400">
+                                        Level {SMEECH_UNLOCK.level} · Activate at least {SMEECH_UNLOCK.activeTraits} non-unique traits without Smeech.
+                                    </p>
+                                </div>
                             )}
                         </section>
 
@@ -501,7 +521,8 @@ function HomeComponent() {
                                     <button
                                         key={size}
                                         onClick={() => setTeamSize(size)}
-                                        className={`flex-1 py-3 rounded-xl font-bold transition-all ${teamSize === size
+                                        disabled={findingSmeech}
+                                        className={`flex-1 py-3 rounded-xl font-bold transition-all disabled:cursor-default ${searchLevel === size
                                             ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/20'
                                             : 'bg-gray-800 text-gray-400 hover:bg-gray-700'
                                             }`}
@@ -512,7 +533,7 @@ function HomeComponent() {
                             </div>
                         </section>
 
-                        <div className="space-y-3">
+                        <div>
                             <button
                                 onClick={handleOptimize}
                                 disabled={loading}
@@ -520,41 +541,6 @@ function HomeComponent() {
                             >
                                 {loading ? "SEARCHING..." : "GENERATE TEAMS"}
                             </button>
-
-                            {isSignedIn ? (
-                                <div className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-xs font-semibold text-emerald-300">
-                                    <span>✨</span>
-                                    <span>Đã đăng nhập — Sử dụng Optimizer không giới hạn</span>
-                                </div>
-                            ) : (
-                                <div
-                                    className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                                        (remainingFreeUses ?? freeUsesLimit) <= 0
-                                            ? "bg-red-500/10 border-red-500/30 text-red-200"
-                                            : "bg-white/[0.03] border-white/10 text-gray-300"
-                                    }`}
-                                >
-                                    <span className="font-semibold">
-                                        {(remainingFreeUses ?? freeUsesLimit) <= 0
-                                            ? `🔒 Đã hết ${freeUsesLimit} lượt miễn phí`
-                                            : `⚡ Còn ${remainingFreeUses ?? freeUsesLimit}/${freeUsesLimit} lượt miễn phí`}
-                                    </span>
-                                    <button
-                                        type="button"
-                                        onClick={() =>
-                                            openAuthModal(
-                                                (remainingFreeUses ?? freeUsesLimit) <= 0
-                                                    ? "limit_reached"
-                                                    : "manual",
-                                            )
-                                        }
-                                        className="inline-flex items-center gap-1.5 rounded-lg bg-white hover:bg-gray-100 text-gray-900 font-bold px-2.5 py-1 text-[11px] transition shrink-0 cursor-pointer"
-                                    >
-                                        <GoogleIcon className="w-3.5 h-3.5" />
-                                        <span>Đăng nhập</span>
-                                    </button>
-                                </div>
-                            )}
                         </div>
                     </div>
 
@@ -576,7 +562,7 @@ function HomeComponent() {
                                 )}
                             </div>
                             <p className="text-xs text-gray-400 mb-4 px-1 leading-relaxed">
-                                Forced include: {selectedChampIds.length} units ({selectedChampSlots} / {teamSize} slots). These units will be prioritized in the search.
+                                Forced include: {selectedChampIds.length} units ({selectedChampSlots} / {searchLevel} slots). These units will be prioritized in the search.
                             </p>
 
                             <div className="flex flex-wrap gap-1 mb-4">
@@ -586,7 +572,7 @@ function HomeComponent() {
                                 >
                                     ALL
                                 </button>
-                                {[1, 2, 3, 4, 5].map(cost => (
+                                {championCosts.map(cost => (
                                     <button
                                         key={cost}
                                         onClick={() => setSelectionFilter(cost)}
@@ -607,13 +593,16 @@ function HomeComponent() {
                                             key={champ.key}
                                             onClick={() => toggleChamp(champ._id)}
                                             className={`relative p-0.5 rounded-lg transition-all group ${isSelected ? 'ring-2 ring-purple-500 bg-purple-500/10 shadow-lg' : isBlocked ? 'opacity-20 grayscale cursor-not-allowed' : 'opacity-60 hover:opacity-100'}`}
-                                            title={champ.name}
+                                            disabled={findingSmeech && champ._id === smeechId}
+                                            title={championTitle(champ)}
+                                            aria-label={championTitle(champ)}
                                         >
                                             <img
                                                 src={getImageUrl(champ.iconPath)}
                                                 alt={champ.name}
                                                 className="w-full aspect-square rounded object-cover"
                                             />
+                                            {champ.isLocked && <UnlockBadge />}
                                             {isSelected && (
                                                 <div className="absolute -top-1 -right-1 bg-purple-500 text-white rounded-full w-4 h-4 flex items-center justify-center shadow-lg border-2 border-[#16161f]">
                                                     <span className="text-[8px]">★</span>
@@ -624,6 +613,37 @@ function HomeComponent() {
                                 })}
                             </div>
                         </section>
+
+                        {isSet19 && (
+                            <section className="border-t border-white/5 pt-5">
+                                <div className="mb-2 flex items-center justify-between">
+                                    <h2 className="text-lg font-bold text-cyan-200">Collab Champions</h2>
+                                    {collabChampionIds.length > 0 && (
+                                        <button type="button" disabled={loading || aiParsing} onClick={() => { setCollabChampionIds([]); setResults(null); }} className="text-xs text-gray-400 underline hover:text-white">
+                                            Clear ({collabChampionIds.length})
+                                        </button>
+                                    )}
+                                </div>
+                                <p className="mb-3 text-xs text-gray-400">Select the champions who gained Collab this game. This adds the trait without forcing them onto your team.</p>
+                                <div className="grid max-h-48 grid-cols-5 gap-2 overflow-y-auto pr-1 custom-scrollbar">
+                                    {allChampions.filter((champ) => !champ.traits?.some((trait) => trait.id === COLLAB_TRAIT_ID)).map((champ) => {
+                                        const selected = collabChampionIds.includes(champ._id);
+                                        return (
+                                            <button key={champ._id} type="button" aria-label={champ.name} title={championTitle(champ)} aria-pressed={selected}
+                                                disabled={loading || aiParsing}
+                                                className={`min-w-0 rounded-lg border p-0.5 text-[10px] ${selected ? "border-cyan-400 bg-cyan-500/20 text-white" : "border-white/10 text-gray-400 hover:border-cyan-500/50"}`}
+                                                onClick={() => {
+                                                    setCollabChampionIds((ids) => selected ? ids.filter((id) => id !== champ._id) : [...ids, champ._id]);
+                                                    setResults(null);
+                                                }}>
+                                                <img src={getImageUrl(champ.iconPath)} alt="" loading="lazy" className="aspect-square w-full rounded object-cover" />
+                                                <span className="block truncate">{champ.name}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </section>
+                        )}
 
                         <div className="h-[1px] bg-white/5 w-full"></div>
 
@@ -653,7 +673,7 @@ function HomeComponent() {
                                 >
                                     ALL
                                 </button>
-                                {[1, 2, 3, 4, 5].map(cost => (
+                                {championCosts.map(cost => (
                                     <button
                                         key={cost}
                                         onClick={() => setBlockFilter(cost)}
@@ -674,13 +694,15 @@ function HomeComponent() {
                                             key={champ.key}
                                             onClick={() => toggleBlockChamp(champ._id)}
                                             className={`relative p-0.5 rounded-lg transition-all group ${isBlocked ? 'ring-2 ring-red-500 bg-red-500/20 grayscale-0' : isSelected ? 'opacity-20 grayscale cursor-not-allowed' : 'opacity-60 grayscale hover:grayscale-0 hover:opacity-100'}`}
-                                            title={champ.name}
+                                            title={championTitle(champ)}
+                                            aria-label={championTitle(champ)}
                                         >
                                             <img
                                                 src={getImageUrl(champ.iconPath)}
                                                 alt={champ.name}
                                                 className="w-full aspect-square rounded object-cover"
                                             />
+                                            {champ.isLocked && <UnlockBadge />}
                                             {isBlocked && (
                                                 <div className="absolute -top-1 -right-1 bg-red-500 text-white rounded-full w-4 h-4 flex items-center justify-center shadow-lg border-2 border-[#16161f]">
                                                     <span className="text-[10px] font-bold">✕</span>
@@ -701,6 +723,13 @@ function HomeComponent() {
                             <div className="text-6xl mb-4">🔮</div>
                             <p className="text-xl font-medium">Select items and click Generate</p>
                         </div>
+                    )}
+                    {results?.length === 0 && !loading && (
+                        <p role="status" className="rounded-2xl border border-white/10 bg-[#16161f] p-6 text-gray-300">
+                            {findingSmeech
+                                ? "No qualifying board found. Try changing your Collab champions, emblems or forced units."
+                                : "No teams found with these selections."}
+                        </p>
                     )}
 
                     {loading && (
@@ -753,9 +782,14 @@ function HomeComponent() {
                                             <span className="text-amber-400 font-bold tracking-tight">POWER: {Math.round(team.score)}</span>
                                             <span className="h-4 w-[1px] bg-white/10 hidden sm:inline-block"></span>
                                             <span className="text-xs px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-gray-300 font-mono" title="Total champion slots used / Team size">
-                                                {team.slots ?? team.champions.reduce((s: number, c: any) => s + (c.slotCost ?? (c.key === 'DA_18_ElderDragon' ? 2 : 1)), 0)}/{teamSize} Slots
+                                                {team.slots}/{searchLevel} Slots
                                             </span>
-                                            {optMode === "bronze" && (
+                                            {findingSmeech && (
+                                                <span className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-xs font-semibold text-emerald-200">
+                                                    Smeech ready · {team.activeTraits.filter((t: { unique: boolean; tier: number }) => !t.unique && t.tier > 0).length} active non-unique traits
+                                                </span>
+                                            )}
+                                            {!isSet19 && optMode === "bronze" && (
                                                 <>
                                                     <span className="h-4 w-[1px] bg-white/10 hidden sm:inline-block"></span>
                                                     <span
@@ -845,9 +879,8 @@ function HomeComponent() {
                                                                 setTraitTooltipHover(null)
                                                                 setBoardHover(null)
                                                             }}
-                                                            className={`w-8 h-8 rounded-full bg-gray-900 border flex items-center justify-center overflow-hidden transition-all duration-150 ${hi ? "border-amber-400 ring-2 ring-amber-400/80 scale-110" : "border-white/10"
-                                                                } ${dim ? "opacity-35" : "opacity-100"}`}
-                                                            title={`${t.name} (${t.count})`}
+                                                            className={`w-8 h-8 rounded-full border flex items-center justify-center overflow-hidden transition-all duration-150 ${t.unique ? "border-dashed border-fuchsia-400 bg-fuchsia-950" : "border-white/10 bg-gray-900"} ${hi ? "ring-2 ring-amber-400/80 scale-110" : ""} ${dim ? "opacity-35" : "opacity-100"}`}
+                                                            title={`${t.name} (${t.count})${t.unique ? " · Unique trait" : ""}`}
                                                         >
                                                             <img src={getImageUrl(t.iconPath)} className="w-5 h-5 object-contain" alt="" />
                                                         </button>
@@ -860,7 +893,7 @@ function HomeComponent() {
                                     <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-8 gap-3">
                                         {team.champions.map((champ: any) => {
                                             const borderClass =
-                                                champ.cost === 5
+                                                champ.cost >= 5
                                                     ? "border-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.3)]"
                                                     : champ.cost === 4
                                                         ? "border-purple-500"
@@ -875,6 +908,8 @@ function HomeComponent() {
                                                 <div key={champ.key} className="flex flex-col items-center gap-2">
                                                     <button
                                                         type="button"
+                                                        title={championTitle(champ)}
+                                                        aria-label={championTitle(champ)}
                                                         onMouseEnter={() => {
                                                             setBoardHover({ boardIdx: idx, kind: "champion", champKey: champ.key })
                                                         }}
@@ -886,6 +921,7 @@ function HomeComponent() {
                                                             alt={champ.name}
                                                             className="w-full h-full object-cover grayscale-[0.2] group-hover:grayscale-0 transition-all"
                                                         />
+                                                        {champ.isLocked && <UnlockBadge />}
                                                         {champ.role && (
                                                             <div
                                                                 className={`absolute top-1 left-1 px-1 rounded text-[8px] sm:text-[9px] font-bold backdrop-blur-md shadow-md ${
@@ -916,7 +952,7 @@ function HomeComponent() {
                                                                     : '⚔️'}
                                                             </div>
                                                         )}
-                                                        {((champ.slotCost ?? 1) === 2 || champ.key === 'DA_18_ElderDragon' || champ.name?.toLowerCase().includes('elder dragon')) && (
+                                                        {champ.slotCost === 2 && (
                                                             <div
                                                                 className="absolute top-1 right-1 px-1 rounded text-[8px] sm:text-[9px] font-bold backdrop-blur-md shadow-md bg-amber-950/80 text-amber-300 border border-amber-500/40"
                                                                 title="Takes 2 slots on board"
@@ -959,20 +995,22 @@ function HomeComponent() {
                                                             setBoardHover(null)
                                                         }}
                                                         className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-150 border text-left ${
-                                                            isRegion
-                                                                ? "bg-blue-600/20 border-blue-500 text-blue-400"
-                                                                : isMax || isUnique
-                                                                    ? "bg-amber-500 border-amber-400 text-black shadow-[0_0_10px_rgba(251,191,36,0.2)]"
-                                                                    : t.tier >= 2
-                                                                        ? "bg-gray-800 border-amber-500/50 text-amber-400"
-                                                                        : "bg-gray-800 border-white/5 text-gray-400"
+                                                            isUnique
+                                                                ? "border-dashed border-fuchsia-400/70 bg-fuchsia-950/80 text-fuchsia-100"
+                                                                : isRegion
+                                                                    ? "bg-blue-600/20 border-blue-500 text-blue-400"
+                                                                    : isMax
+                                                                        ? "bg-amber-500 border-amber-400 text-black shadow-[0_0_10px_rgba(251,191,36,0.2)]"
+                                                                        : t.tier >= 2
+                                                                            ? "bg-gray-800 border-amber-500/50 text-amber-400"
+                                                                            : "bg-gray-800 border-white/5 text-gray-400"
                                                             } ${hi ? "ring-2 ring-amber-300 scale-[1.02] shadow-lg" : ""} ${dim ? "opacity-40" : ""}`}
                                                     >
                                                         <div className="relative">
                                                             <img
                                                                 src={getImageUrl(t.iconPath)}
                                                                 className={`w-4 h-4 object-contain ${
-                                                                    isMax || isUnique
+                                                                    isMax && !isUnique
                                                                         ? "brightness-0"
                                                                         : "brightness-110"
                                                                 }`}
@@ -982,6 +1020,7 @@ function HomeComponent() {
                                                         <div className="flex flex-col leading-none">
                                                             <div className="flex items-center gap-1">
                                                                 <span>{t.name}</span>
+                                                                {isUnique && <span className="rounded bg-fuchsia-400/15 px-1 text-[8px] uppercase tracking-wide">Unique</span>}
                                                                 {isRegion && <span className="text-[8px] bg-blue-500 text-white px-1 rounded">REGION</span>}
                                                             </div>
                                                             {!isUnique && (
@@ -989,7 +1028,7 @@ function HomeComponent() {
                                                                     {t.allMilestones.map((m: number, mi: number) => (
                                                                         <div
                                                                             key={mi}
-                                                                            className={`w-1 h-1 rounded-full ${t.count >= m ? (isMax || isUnique ? "bg-black" : "bg-amber-400") : "bg-white/10"}`}
+                                                                            className={`w-1 h-1 rounded-full ${t.count >= m ? (isMax ? "bg-black" : "bg-amber-400") : "bg-white/10"}`}
                                                                         />
                                                                     ))}
                                                                 </div>

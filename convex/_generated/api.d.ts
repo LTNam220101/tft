@@ -8,7 +8,8 @@
  * @module
  */
 
-import type * as gameConfig from "../gameConfig.js";
+import type * as activeSet from "../activeSet.js";
+import type * as gameRules from "../gameRules.js";
 import type * as mutations_champions from "../mutations/champions.js";
 import type * as mutations_seed from "../mutations/seed.js";
 import type * as optimizer from "../optimizer.js";
@@ -17,12 +18,12 @@ import type * as optimizerRoles from "../optimizerRoles.js";
 import type * as optimizerSetBonuses from "../optimizerSetBonuses.js";
 import type * as queries from "../queries.js";
 import type * as riot from "../riot.js";
+import type * as sets from "../sets.js";
 import type * as typesafe from "../typesafe.js";
 import type * as typesafeCritique from "../typesafeCritique.js";
 import type * as typesafeItems from "../typesafeItems.js";
 import type * as typesafeOptimizer from "../typesafeOptimizer.js";
 import type * as typesafeRoles from "../typesafeRoles.js";
-import type * as users from "../users.js";
 
 import type {
   ApiFromModules,
@@ -31,7 +32,8 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  gameConfig: typeof gameConfig;
+  activeSet: typeof activeSet;
+  gameRules: typeof gameRules;
   "mutations/champions": typeof mutations_champions;
   "mutations/seed": typeof mutations_seed;
   optimizer: typeof optimizer;
@@ -40,12 +42,12 @@ declare const fullApi: ApiFromModules<{
   optimizerSetBonuses: typeof optimizerSetBonuses;
   queries: typeof queries;
   riot: typeof riot;
+  sets: typeof sets;
   typesafe: typeof typesafe;
   typesafeCritique: typeof typesafeCritique;
   typesafeItems: typeof typesafeItems;
   typesafeOptimizer: typeof typesafeOptimizer;
   typesafeRoles: typeof typesafeRoles;
-  users: typeof users;
 }>;
 
 /**

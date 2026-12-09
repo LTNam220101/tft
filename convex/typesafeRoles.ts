@@ -1,7 +1,7 @@
 import { v } from 'convex/values'
 import { action, internalMutation, mutation } from './_generated/server'
 import { internal } from './_generated/api'
-import { ACTIVE_SET_KEY } from './gameConfig'
+import { loadActiveSetData, resolveSetKey } from './activeSet'
 import {
   type ChampionRole,
   type DetailedChampionRole,
@@ -88,18 +88,7 @@ export const classifyChampion = action({
     champKey: v.string(),
   },
   handler: async (ctx, { champKey }) => {
-    const champions: any[] = await ctx.runQuery(
-      internal.queries.getChampions,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
-    const traits: any[] = await ctx.runQuery(
-      internal.queries.getTraitsInternal,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
+    const { champions, traits } = await loadActiveSetData(ctx, ['champions', 'traits'])
 
     const traitMap = new Map<string, any>()
     for (const tr of traits) {
@@ -126,7 +115,7 @@ export const classifyChampion = action({
     })
 
     return await classifyChampionRole({
-      name: champ.name,
+      name: champ.name ?? '',
       range: champ.stats?.range,
       desc: champ.ability?.desc,
       ability: champ.ability,
@@ -159,18 +148,7 @@ export const updateRole = internalMutation({
 export const batchClassifyAllRoles = action({
   args: {},
   handler: async (ctx) => {
-    const champions: any[] = await ctx.runQuery(
-      internal.queries.getChampions,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
-    const traits: any[] = await ctx.runQuery(
-      internal.queries.getTraitsInternal,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
+    const { champions, traits } = await loadActiveSetData(ctx, ['champions', 'traits'])
 
     const traitMap = new Map<string, any>()
     for (const tr of traits) {
@@ -192,7 +170,7 @@ export const batchClassifyAllRoles = action({
       })
 
       const res = await classifyChampionRole({
-        name: champ.name,
+        name: champ.name ?? '',
         range: champ.stats?.range,
         desc: champ.ability?.desc,
         ability: champ.ability,
@@ -225,7 +203,7 @@ export const consolidateRoleColumns = mutation({
     setKey: v.optional(v.string()),
   },
   handler: async ({ db }, { setKey }) => {
-    const key = setKey ?? ACTIVE_SET_KEY
+    const key = await resolveSetKey(db, setKey)
     const champions = await db
       .query('champions')
       .withIndex('by_setKey_and_key', (q) => q.eq('setKey', key))

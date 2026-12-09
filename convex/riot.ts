@@ -1,7 +1,6 @@
 import { v } from "convex/values";
 import { action } from "./_generated/server";
-import { api, internal } from "./_generated/api";
-import { ACTIVE_SET_KEY } from "./gameConfig";
+import { loadActiveSetData } from "./activeSet";
 
 // ACCOUNT-V1 only supports "americas" | "asia" | "europe" (no "sea")
 const PLATFORM_TO_ACCOUNT_REGIONAL: Record<string, string> = {
@@ -164,10 +163,7 @@ export const getPlayerAnalysis = action({
             })
             .filter((p): p is ParticipantWithDate => p !== null);
 
-        const [champions, traits] = await Promise.all([
-            ctx.runQuery(internal.queries.getChampions, { setKey: ACTIVE_SET_KEY }),
-            ctx.runQuery(api.queries.getTraits, { setKey: ACTIVE_SET_KEY }),
-        ]);
+        const { champions, traits } = await loadActiveSetData(ctx, ["champions", "traits"]);
 
         // Lowercase all keys so Riot API names (e.g. "TFT17_Ahri") match DB keys (e.g. "tft17_ahri")
         const champByKey = new Map(champions.map(c => [(c.key ?? "").toLowerCase(), c]));

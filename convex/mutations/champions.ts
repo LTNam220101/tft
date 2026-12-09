@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { mutation } from "../_generated/server";
-import { ACTIVE_SET_KEY } from "../gameConfig";
+import { resolveSetKey } from "../activeSet";
 
 export const toggleLock = mutation({
     args: {
@@ -18,7 +18,7 @@ export const bulkLockByName = mutation({
         setKey: v.optional(v.string()),
     },
     handler: async (ctx, { names, setKey }) => {
-        const key = setKey ?? ACTIVE_SET_KEY;
+        const key = await resolveSetKey(ctx.db, setKey);
         const all = await ctx.db
             .query("champions")
             .withIndex("by_setKey_and_key", (q) => q.eq("setKey", key))

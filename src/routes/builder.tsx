@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useAction, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { ACTIVE_SET_KEY } from "../../convex/gameConfig";
+import { getChampionSlotCost, getChampionTraitAmount, getEmblemTraitAmount, getSetLabel } from "../../convex/gameRules";
 import { getImageUrl } from "~/utils";
 import { buildTraitTooltipRows } from "../traitTooltip";
 import { BuilderBoard3D } from "~/arena/BuilderBoard3D";
@@ -35,6 +35,7 @@ const COST_BORDERS: Record<number, string> = {
     3: "#3b82f6",
     4: "#a855f7",
     5: "#f59e0b",
+    7: "#f59e0b",
 };
 const costBorder = (cost?: number) => COST_BORDERS[cost ?? 1] ?? "#6b7280";
 
@@ -66,6 +67,7 @@ function computeTraits(
     traitByKey: Map<string, any>,
     champItems: Record<string, string[]>,
     itemsByKey: Map<string, any>,
+    champStars: Readonly<Record<string, number>>,
     traitByName: Map<string, string>,
 ): ActiveTrait[] {
     const counts: Record<string, number> = {};
@@ -73,15 +75,14 @@ function computeTraits(
         if (!key) continue;
         const champ = champByKey.get(key);
         for (const t of champ?.traits ?? []) {
-            const isElderRiftbeast =
-                (key === 'DA_18_ElderDragon' || champ?.name?.toLowerCase().includes('elder dragon')) &&
-                (t.id === 'DA_Riftbeast18' || t.name?.toLowerCase().includes('riftbeast'));
-            const amount = isElderRiftbeast ? 2 : (t.amount ?? 1);
+            const amount = getChampionTraitAmount(champ, t, champStars[key]);
             counts[t.id] = (counts[t.id] || 0) + amount;
         }
         for (const itemKey of champItems[key] ?? []) {
             const traitKey = getEmblemTraitKey(itemsByKey.get(itemKey), traitByName);
-            if (traitKey) counts[traitKey] = (counts[traitKey] || 0) + 1;
+            if (traitKey && !champ?.traits?.some((t: { id: string }) => t.id === traitKey)) {
+                counts[traitKey] = (counts[traitKey] || 0) + getEmblemTraitAmount(traitKey, champStars[key] ?? 1);
+            }
         }
     }
     const result: ActiveTrait[] = [];
@@ -307,7 +308,7 @@ function ChampCard({
                         <span className="text-white text-xs font-black drop-shadow">✓</span>
                     </div>
                 )}
-                {(champ.key === 'DA_18_ElderDragon' || champ.name?.toLowerCase().includes('elder dragon')) && (
+                {getChampionSlotCost(champ) === 2 && (
                     <div
                         className="absolute top-0 right-0 px-1 rounded-bl text-[7px] font-bold bg-amber-950/90 text-amber-300 border-l border-b border-amber-500/40"
                         title="Takes 2 slots on board"
@@ -678,9 +679,13 @@ function StatPanel({
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 function BuilderComponent() {
-    const allChampions = useQuery(api.queries.listChampions, { setKey: ACTIVE_SET_KEY }) ?? [];
-    const allTraits    = useQuery(api.queries.getTraits,     { setKey: ACTIVE_SET_KEY }) ?? [];
-    const allItems     = useQuery(api.queries.getItems,      { setKey: ACTIVE_SET_KEY }) ?? [];
+    const activeSet    = useQuery(api.sets.getActive);
+    const setLabel = getSetLabel(activeSet?.setKey);
+    const isSet19 = activeSet?.setKey === "TFTSet19";
+    const championCosts = isSet19 ? [1, 2, 3, 4, 5, 7] : [1, 2, 3, 4, 5];
+    const allChampions = useQuery(api.queries.listChampions, {}) ?? [];
+    const allTraits    = useQuery(api.queries.getTraits,     {}) ?? [];
+    const allItems     = useQuery(api.queries.getItems,      {}) ?? [];
     const suggest      = useAction(api.optimizer.suggestTeams);
     const critiqueComp = useAction(api.typesafeCritique.critiqueTeamComposition);
 
@@ -764,9 +769,7 @@ function BuilderComponent() {
     const boardCount = useMemo(() => {
         return slots.reduce((acc, key) => {
             if (!key) return acc;
-            const champ = champByKey.get(key);
-            const isElder = key === 'DA_18_ElderDragon' || champ?.name?.toLowerCase().includes('elder dragon');
-            return acc + (isElder ? 2 : 1);
+            return acc + getChampionSlotCost(champByKey.get(key));
         }, 0);
     }, [slots, champByKey]);
     const boardChampKeys = useMemo(() => new Set(slots.filter(Boolean) as string[]), [slots]);
@@ -778,8 +781,8 @@ function BuilderComponent() {
     const selectedItems = selectedKey ? (champItems[selectedKey] ?? []) : [];
 
     const activeTraits = useMemo(
-        () => computeTraits(slots, champByKey, traitByKey, champItems, itemsByKey, traitByName),
-        [slots, champByKey, traitByKey, champItems, itemsByKey, traitByName],
+        () => computeTraits(slots, champByKey, traitByKey, champItems, itemsByKey, champStars, traitByName),
+        [slots, champByKey, traitByKey, champItems, itemsByKey, champStars, traitByName],
     );
 
     const sortedTraits = useMemo(
@@ -989,7 +992,7 @@ function BuilderComponent() {
         setShowUpgrade(true);
         setUpgradeResults(null);
         try {
-            const res = await suggest({ emblemIds: [], teamSize: targetLevel, mode: "wide", mustHaveChampIds: ids, blockedChampIds: [] });
+            const res = await suggest({ emblemIds: [], teamSize: targetLevel, mode: "wide", mustHaveChampIds: ids, championStars: champStars });
             setUpgradeResults(res?.slice(0, 3) ?? []);
         } catch (e) { console.error(e); setUpgradeResults([]); }
         finally { setUpgradeBusy(false); }
@@ -1005,16 +1008,21 @@ function BuilderComponent() {
                     <div className="flex items-center gap-2 text-sm">
                         <Link to="/" className="text-gray-500 hover:text-amber-400 transition-colors">Optimizer</Link>
                         <span className="text-gray-700">/</span>
-                        <span className="text-gray-300 font-semibold">Team Builder (Set 18)</span>
+                        <span className="text-gray-300 font-semibold">Team Builder ({setLabel})</span>
                     </div>
 
                     <button
                         onClick={() => setShowAugmentsModal(true)}
                         className="flex items-center gap-2 px-3 py-1.5 bg-gradient-to-r from-amber-500/20 via-purple-500/20 to-fuchsia-500/20 hover:from-amber-500/30 hover:to-fuchsia-500/30 text-amber-300 rounded-xl border border-amber-500/30 transition shadow-sm hover:shadow cursor-pointer text-xs font-semibold"
                     >
-                        <span>✨ Set 18 Augments (Lõi)</span>
+                        <span>✨ {setLabel} Augments (Lõi)</span>
                     </button>
                 </div>
+                {isSet19 && (
+                    <p className="text-xs text-amber-200/80">
+                        Prismatic Tour preview: K/DA counts stars. Collab rotations, Sona's chosen band, Seraphine evolutions and Prismatic quests are not simulated.
+                    </p>
+                )}
 
                 {/* ── TOP ROW: Traits + Board ─────────────────────────────── */}
                 <div className="flex gap-4 items-start">
@@ -1121,6 +1129,7 @@ function BuilderComponent() {
 
                             <BuilderBoard3D
                                 slots={slots}
+                                setKey={isSet19 ? null : activeSet?.setKey ?? null}
                                 champByKey={champByKey}
                                 champStars={champStars}
                                 champItems={champItems}
@@ -1303,7 +1312,7 @@ function BuilderComponent() {
                                     )}
                                 </div>
                                 <button onClick={() => setCostFilter(null)} className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition-all ${costFilter === null ? "bg-white/15 border-white/30 text-white" : "border-white/5 text-gray-500 hover:text-gray-300"}`}>ALL</button>
-                                {[1,2,3,4,5].map(c => (
+                                {championCosts.map(c => (
                                     <button key={c} onClick={() => setCostFilter(p => p === c ? null : c)}
                                         className="px-2 py-1 rounded-lg text-[10px] font-bold border transition-all text-gray-400"
                                         style={{ borderColor: costBorder(c), background: costFilter === c ? `${costBorder(c)}33` : undefined, color: costFilter === c ? "#fff" : undefined }}>
@@ -1390,6 +1399,7 @@ function BuilderComponent() {
                 />
             )}
             <AugmentsModal
+                setLabel={setLabel}
                 isOpen={showAugmentsModal}
                 onClose={() => setShowAugmentsModal(false)}
             />

@@ -10,7 +10,6 @@ import type { QueryClient } from '@tanstack/react-query'
 import appCss from '~/styles/app.css?url'
 import hextechOverlayCss from '~/hextechOverlay/hextechOverlay.css?url'
 import { SpeedInsights } from '@vercel/speed-insights/react';
-import { HeaderAuthControls } from '~/auth';
 import {
   HeaderHextechButton,
   HextechOverlayProvider,
@@ -29,7 +28,7 @@ import {
 
 const SITE_URL = 'https://tflext.gnoulman.com'
 const SITE_NAME = 'T-Flex-T'
-const DEFAULT_DESCRIPTION = 'TFT team composition optimizer and builder for TFT Set 17 — find the best trait synergies, build your own comp, and analyze your match history.'
+const DEFAULT_DESCRIPTION = 'TFT team composition optimizer and builder — find trait synergies, build your own comp, and analyze your match history.'
 const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.png`
 
 export const Route = createRootRouteWithContext<{
@@ -169,7 +168,6 @@ function NavHeader() {
         </nav>
         <div className="ml-auto flex items-center gap-3">
           <HeaderHextechButton />
-          <HeaderAuthControls />
         </div>
       </div>
     </header>

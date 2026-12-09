@@ -14,7 +14,7 @@ uv run --python 3.12 --with cdtb --with pyritofile --with numpy --with pillow \
 
 - Champion keys come from Convex `queries:listChampions` (`VITE_CONVEX_URL` from `.env.local`); pass `--keys DA_18_Ahri ...` to rebuild a few.
 - Work files (set wad ~110 MB, manifests, hash lists) go to `$TMPDIR/tft-models` (`--work` to change).
-- Re-run after a patch that changes models, or when switching `ACTIVE_SET_KEY`.
+- Re-run after a patch that changes models, or when the active set changes (`--set` must match the active set's `setKey`).
 
 ## What it does
 

@@ -1,8 +1,8 @@
-// Pure TFT shop / bench simulation for the 3-star roll mini-game.
-// Numbers follow Set 18 live data (LoL Wiki, patch 18.3): shop odds per level,
-// copies per champion by cost, XP curve, 2g reroll, 4g for 4 XP.
+// Pure TFT shop / bench simulation for the comp roll mini-game.
+import { getChampionSlotCost } from "../../convex/gameRules";
 
-export type Cost = 1 | 2 | 3 | 4 | 5;
+type ShopTier = 1 | 2 | 3 | 4 | 5;
+export type Cost = ShopTier | 6 | 7;
 export type Star = 1 | 2 | 3;
 
 export const MIN_LEVEL = 2;
@@ -15,34 +15,67 @@ export const REROLL_COST = 2;
 export const BUY_XP_COST = 4;
 export const BUY_XP_AMOUNT = 4;
 
-/** Chance (%) per shop slot of each cost, index 0 = 1-cost. */
-export const SHOP_ODDS: Record<number, readonly [number, number, number, number, number]> = {
-    1: [100, 0, 0, 0, 0],
-    2: [100, 0, 0, 0, 0],
-    3: [75, 25, 0, 0, 0],
-    4: [55, 30, 15, 0, 0],
-    5: [45, 33, 20, 2, 0],
-    6: [30, 40, 25, 5, 0],
-    7: [19, 30, 40, 10, 1],
-    8: [15, 20, 32, 30, 3],
-    9: [10, 17, 25, 33, 15],
-    10: [5, 10, 20, 40, 25],
+export type RollRules = Readonly<{
+    name: string;
+    maxCost: Cost;
+    postUnlockTargets: boolean;
+    /** Chance (%) per shop slot by tier; the last entry is Legendary. */
+    shopOdds: Readonly<Record<number, readonly [number, number, number, number, number]>>;
+    /** XP needed to go from level N to N+1. */
+    xpToNext: Readonly<Record<number, number>>;
+}>;
+
+const SET_18_RULES: RollRules = {
+    name: "Set 18",
+    maxCost: 5,
+    postUnlockTargets: false,
+    shopOdds: {
+        1: [100, 0, 0, 0, 0],
+        2: [100, 0, 0, 0, 0],
+        3: [75, 25, 0, 0, 0],
+        4: [55, 30, 15, 0, 0],
+        5: [45, 33, 20, 2, 0],
+        6: [30, 40, 25, 5, 0],
+        7: [19, 30, 40, 10, 1],
+        8: [15, 20, 32, 30, 3],
+        9: [10, 17, 25, 33, 15],
+        10: [5, 10, 20, 40, 25],
+    },
+    xpToNext: { 1: 2, 2: 2, 3: 6, 4: 10, 5: 20, 6: 36, 7: 56, 8: 68, 9: 68 },
 };
+
+const SET_19_RULES: RollRules = {
+    ...SET_18_RULES,
+    name: "Set 19",
+    maxCost: 7,
+    postUnlockTargets: true,
+    shopOdds: { ...SET_18_RULES.shopOdds, 7: [16, 30, 43, 10, 1] },
+    xpToNext: { ...SET_18_RULES.xpToNext, 7: 60 },
+};
+
+export function getRollRules(setKey: string): RollRules {
+    return setKey === "TFTSet19" ? SET_19_RULES : SET_18_RULES;
+}
 
 /** Copies of each individual champion in the shared pool. */
-export const POOL_SIZE: Record<Cost, number> = { 1: 30, 2: 25, 3: 18, 4: 10, 5: 9 };
+const POOL_SIZE: Readonly<Record<ShopTier, number>> = { 1: 30, 2: 25, 3: 18, 4: 10, 5: 9 };
 
-/** XP needed to go from level N to N+1. */
-export const XP_TO_NEXT: Record<number, number> = {
-    1: 2, 2: 2, 3: 6, 4: 10, 5: 20, 6: 36, 7: 56, 8: 68, 9: 68,
-};
+/** Champions above 5 gold share the Legendary tier, not the purchase price. */
+export function getShopTier(cost: Cost): ShopTier {
+    return cost === 6 || cost === 7 ? 5 : cost;
+}
+
+export function getPoolSize(cost: Cost): number {
+    return POOL_SIZE[getShopTier(cost)];
+}
 
 export type ChampDef = {
     key: string;
     name: string;
     cost: Cost;
     iconPath?: string;
-    traits: Array<{ id: string; name: string }>;
+    isLocked?: boolean;
+    traits: Array<{ id: string; name: string; amount?: number }>;
 };
 
 export type Slot = { area: "bench" | "board"; index: number };
@@ -78,7 +111,8 @@ export type GameStats = { rolls: number; goldSpent: number; targetSeen: number; 
 
 export type GameState = {
     champs: ReadonlyMap<string, ChampDef>;
-    byCost: Readonly<Record<Cost, ReadonlyArray<string>>>;
+    byTier: Readonly<Record<ShopTier, ReadonlyArray<string>>>;
+    rules: RollRules;
     config: GameConfig;
     pool: Record<string, number>;
     shop: Array<string | null>;
@@ -97,7 +131,7 @@ export type GameState = {
 
 export type Rng = () => number;
 
-const COSTS: ReadonlyArray<Cost> = [1, 2, 3, 4, 5];
+const SHOP_TIERS: ReadonlyArray<ShopTier> = [1, 2, 3, 4, 5];
 
 export const copiesOf = (star: Star) => (star === 1 ? 1 : star === 2 ? 3 : 9);
 
@@ -172,18 +206,18 @@ function rollShop(state: GameState, rng: Rng): Pick<GameState, "pool" | "shop" |
 
     // In-game, a champion you already own at 3★ stops appearing in your shop.
     const maxed = new Set(state.units.filter((u) => u.star === 3).map((u) => u.champKey));
-    const odds = SHOP_ODDS[state.level];
+    const odds = state.rules.shopOdds[state.level];
     const shop: Array<string | null> = [];
     let targetSeen = state.stats.targetSeen;
     const targetKeys = new Set(state.config.targets.map((t) => t.key));
 
     for (let s = 0; s < SHOP_SIZE; s++) {
-        const tiers = COSTS.map((cost) => {
-            const champs = state.byCost[cost]
+        const tiers = SHOP_TIERS.map((tier) => {
+            const champs = state.byTier[tier]
                 .filter((k) => !maxed.has(k) && pool[k] > 0)
                 .map((k) => [k, pool[k]] as const);
             const copies = champs.reduce((sum, [, n]) => sum + n, 0);
-            return { cost, champs, copies, weight: copies > 0 ? odds[cost - 1] : 0 };
+            return { champs, copies, weight: copies > 0 ? odds[tier - 1] : 0 };
         });
         const totalWeight = tiers.reduce((sum, t) => sum + t.weight, 0);
         if (totalWeight === 0) {
@@ -199,21 +233,24 @@ function rollShop(state: GameState, rng: Rng): Pick<GameState, "pool" | "shop" |
     return { pool, shop, stats: { ...state.stats, targetSeen } };
 }
 
-export function createGame(champList: ReadonlyArray<ChampDef>, config: GameConfig, rng: Rng): GameState {
+export function createGame(champList: ReadonlyArray<ChampDef>, config: GameConfig, rng: Rng, rules: RollRules): GameState {
     const champs = new Map(champList.map((c) => [c.key, c]));
-    const byCost = { 1: [], 2: [], 3: [], 4: [], 5: [] } as Record<Cost, Array<string>>;
+    const byTier: Record<ShopTier, Array<string>> = { 1: [], 2: [], 3: [], 4: [], 5: [] };
     const pool: Record<string, number> = {};
     const targetKeys = new Set(config.targets.map((t) => t.key));
     for (const c of champList) {
-        byCost[c.cost].push(c.key);
-        const size = POOL_SIZE[c.cost];
-        pool[c.key] = targetKeys.has(c.key)
+        const isTarget = targetKeys.has(c.key);
+        if (c.isLocked && !(rules.postUnlockTargets && isTarget)) continue;
+        byTier[getShopTier(c.cost)].push(c.key);
+        const size = getPoolSize(c.cost);
+        pool[c.key] = isTarget
             ? Math.max(0, size - config.contested)
             : size - Math.round(size * config.lobbyTaken);
     }
     const base: GameState = {
         champs,
-        byCost,
+        byTier,
+        rules,
         config,
         pool,
         shop: [],
@@ -250,9 +287,10 @@ export function buyXp(state: GameState): GameState {
     if (state.gold < BUY_XP_COST) return withEvents(state, [{ type: "denied", reason: "gold" }]);
     let level = state.level;
     let xp = state.xp + BUY_XP_AMOUNT;
+    const xpToNext = state.rules.xpToNext;
     const events: Array<GameEvent> = [];
-    while (level < MAX_LEVEL && xp >= XP_TO_NEXT[level]) {
-        xp -= XP_TO_NEXT[level];
+    while (level < MAX_LEVEL && xp >= xpToNext[level]) {
+        xp -= xpToNext[level];
         level += 1;
         events.push({ type: "levelUp", level });
     }
@@ -368,17 +406,28 @@ export function sell(state: GameState, unitId: number): GameState {
     );
 }
 
-/** Move a unit to a slot, swapping with any occupant. Board size is capped by level. */
+export function boardSlotsUsed(state: GameState): number {
+    let used = 0;
+    for (const unit of state.units) {
+        if (unit.slot.area === "board") used += getChampionSlotCost(state.champs.get(unit.champKey));
+    }
+    return used;
+}
+
+/** Move a unit to a slot, swapping with any occupant. Board capacity is capped by level. */
 export function moveUnit(state: GameState, unitId: number, slot: Slot): GameState {
     const unit = state.units.find((u) => u.id === unitId);
     if (!unit) return state;
     const occupant = state.units.find((u) => u.slot.area === slot.area && u.slot.index === slot.index);
     if (occupant?.id === unit.id) return state;
 
-    // Board size equals player level.
-    const boardCount = state.units.filter((u) => u.slot.area === "board").length;
-    if (slot.area === "board" && unit.slot.area === "bench" && !occupant && boardCount >= state.level) {
-        return withEvents(state, [{ type: "denied", reason: "board" }]);
+    if (unit.slot.area !== slot.area) {
+        const unitCost = getChampionSlotCost(state.champs.get(unit.champKey));
+        const occupantCost = occupant ? getChampionSlotCost(state.champs.get(occupant.champKey)) : 0;
+        const added = slot.area === "board" ? unitCost - occupantCost : occupantCost - unitCost;
+        if (added > 0 && boardSlotsUsed(state) + added > state.level) {
+            return withEvents(state, [{ type: "denied", reason: "board" }]);
+        }
     }
     const units = state.units.map((u) => {
         if (u.id === unit.id) return { ...u, slot };

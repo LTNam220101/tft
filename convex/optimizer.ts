@@ -1,8 +1,7 @@
 import type { CompositionBalance } from './optimizerRoles'
 import { v } from 'convex/values'
 import { action } from './_generated/server'
-import { api, internal } from './_generated/api'
-import { ACTIVE_SET_KEY } from './gameConfig'
+import { loadActiveSetData } from './activeSet'
 import {
   applyMissFortuneOptionalTraitToCounts,
   teamHasMissFortune,
@@ -11,10 +10,8 @@ import {
   countActiveDefensiveTraits,
   evaluateTeamCompositionBalance,
   getChampionRole,
-  getChampionSlotCost,
-  getTeamTotalSlots,
-  getChampionTraitAmount,
 } from './optimizerRoles'
+import { COLLAB_TRAIT_ID, SMEECH_UNLOCK, getChampionSlotCost, getChampionTraitAmount, getEmblemTraitAmount } from './gameRules'
 import {
   scoreCoreTraitContribution,
   setSpecificTeamScoreDelta,
@@ -33,58 +30,57 @@ export const suggestTeams = action({
     ),
     mustHaveChampIds: v.optional(v.array(v.string())), // IDs of champions to force include
     blockedChampIds: v.optional(v.array(v.string())), // IDs of champions to exclude
-    anonId: v.optional(v.string()),
-    clerkId: v.optional(v.string()),
+    championStars: v.optional(v.record(v.string(), v.union(v.literal(1), v.literal(2), v.literal(3)))),
+    collabChampionIds: v.optional(v.array(v.string())),
+    unlockSmeech: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
     {
       emblemIds,
       teamSize,
-      mode = 'deep',
+      mode: requestedMode = 'deep',
       mustHaveChampIds = [],
       blockedChampIds = [],
-      anonId,
-      clerkId,
+      championStars = {},
+      collabChampionIds = [],
+      unlockSmeech = false,
     },
   ) => {
-    const quota = await ctx.runMutation(
-      internal.users.consumeOptimizerUseInternal,
-      {
-        anonId,
-        clerkId,
-      },
-    )
-    if (!quota.allowed) {
-      throw new Error('FREE_LIMIT_EXCEEDED')
-    }
+    const {
+      setKey,
+      champions: roster,
+      traits,
+      items,
+    } = await loadActiveSetData(ctx, ['champions', 'traits', 'items'])
 
-    const allChampions: any[] = await ctx.runQuery(
-      internal.queries.getChampions,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
-    const traits: any[] = await ctx.runQuery(api.queries.getTraits, {
-      setKey: ACTIVE_SET_KEY,
-    })
-    const items: any[] = await ctx.runQuery(internal.queries.getItemsInternal, {
-      setKey: ACTIVE_SET_KEY,
-    })
-
+    const isSet19 = setKey === 'TFTSet19'
+    const findingSmeech = isSet19 && unlockSmeech
+    const mode = isSet19 && requestedMode === 'bronze' ? 'wide' : requestedMode
+    const collabName = traits.find((t) => t.key === COLLAB_TRAIT_ID)?.name
+    const collabIds = new Set(collabChampionIds)
+    const allChampions = isSet19 && collabName && collabIds.size
+      ? roster.map((c) => collabIds.has(c._id) && !c.traits?.some((t) => t.id === COLLAB_TRAIT_ID)
+          ? { ...c, traits: [...(c.traits ?? []), { id: COLLAB_TRAIT_ID, name: collabName, amount: 1 }] }
+          : c)
+      : roster
+    const availableRoster = findingSmeech
+      ? allChampions.filter((c) => c.key !== SMEECH_UNLOCK.championKey)
+      : allChampions
     const traitMap = new Map(traits.map((t) => [t.key || t._id, t]))
 
     // Filter out locked champions (where isLocked is true) AND blocked champions
-    const champions = allChampions.filter(
+    const champions = availableRoster.filter(
       (c: any) => c.isLocked !== true && !blockedChampIds.includes(c._id),
     )
 
     // Find the mandatory champions
-    const lockedInChamps = allChampions.filter((c: any) =>
+    const lockedInChamps = availableRoster.filter((c) =>
       mustHaveChampIds.includes(c._id),
     )
-    const initialSlots = getTeamTotalSlots(lockedInChamps)
-    const targetSlots = Math.max(teamSize, initialSlots)
+    const initialSlots = lockedInChamps.reduce((sum, champ) => sum + getChampionSlotCost(champ), 0)
+    const targetSlots = findingSmeech ? SMEECH_UNLOCK.level : Math.max(teamSize, initialSlots)
+    if (initialSlots > targetSlots) return []
 
     // Map each emblem ID to its corresponding trait key
     const emblemTraitKeys = emblemIds
@@ -115,7 +111,7 @@ export const suggestTeams = action({
       {
         champions: lockedInChamps,
         usedKeys: new Set(lockedInChamps.map((c: any) => c.key!)),
-        nativeCounts: getNativeCounts(lockedInChamps),
+        nativeCounts: getNativeCounts(lockedInChamps, championStars),
         score: 0,
         key: lockedInChamps
           .map((c: any) => c.key!)
@@ -146,13 +142,15 @@ export const suggestTeams = action({
       traitMap,
       mode,
       beam[0].champions,
-      ACTIVE_SET_KEY,
+      setKey,
       targetSlots,
+      championStars,
+      findingSmeech,
     )
     beam[0].score = initialScoreObj.score
     beam[0].balance = initialScoreObj.balance
 
-    const beamWidth = 60
+    const beamWidth = findingSmeech ? 140 : 60
     const maxSteps = Math.max(0, targetSlots - initialSlots)
 
     for (let step = 0; step < maxSteps; step++) {
@@ -199,15 +197,14 @@ export const suggestTeams = action({
 
           // Filter: candidate must share at least 1 trait with current team/emblems
           // if it's not the very first champion (and no emblems).
-          if (
-            state.champions.length > 0 ||
-            Object.keys(emblemCounts).length > 0
-          ) {
+          if (!findingSmeech && (state.champions.length > 0 || Object.keys(emblemCounts).length > 0)) {
             const isComplete = isTeamComplete(
               nativeForFilters,
               emblemCounts,
               traitMap,
               targetSlots,
+              state.champions,
+              championStars,
             )
             if (!hasSharedTrait && !isComplete) continue
           }
@@ -215,7 +212,7 @@ export const suggestTeams = action({
           const newNativeCounts = { ...state.nativeCounts }
           if (candidate.traits) {
             for (const t of candidate.traits) {
-              const amount = getChampionTraitAmount(candidate, t)
+              const amount = getChampionTraitAmount(candidate, t, championStars[candidate.key ?? ''])
               newNativeCounts[t.id] = (newNativeCounts[t.id] || 0) + amount
             }
           }
@@ -241,8 +238,10 @@ export const suggestTeams = action({
             traitMap,
             mode,
             newTeam,
-            ACTIVE_SET_KEY,
+            setKey,
             targetSlots,
+            championStars,
+            findingSmeech,
           )
 
           nextCandidates.push({
@@ -270,7 +269,7 @@ export const suggestTeams = action({
     }
 
     const fullStates = beam.filter((state) => state.slots >= targetSlots)
-    const finalBeam = fullStates.length > 0 ? fullStates : beam
+    const finalBeam = findingSmeech || fullStates.length > 0 ? fullStates : beam
 
     return finalBeam.map((state) => ({
       champions: state.champions.map((champ: any) => ({
@@ -286,12 +285,15 @@ export const suggestTeams = action({
         state.slots,
         emblemCounts,
         traitMap,
-        ACTIVE_SET_KEY,
+        setKey,
         state.champions,
         state.mfBranch ?? null,
+        championStars,
       ),
       ...(state.mfBranch != null ? { missFortuneBranch: state.mfBranch } : {}),
     }))
+      .filter((board) => !findingSmeech ||
+        board.activeTraits.filter((t) => !t.unique && t.tier > 0).length >= SMEECH_UNLOCK.activeTraits)
   },
 })
 
@@ -305,18 +307,11 @@ export const suggestWorldRunes = action({
     ctx,
     { emblemIds, mustHaveChampIds = [], blockedChampIds = [] },
   ) => {
-    const allChampions: any[] = await ctx.runQuery(
-      internal.queries.getChampions,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
-    const traits: any[] = await ctx.runQuery(api.queries.getTraits, {
-      setKey: ACTIVE_SET_KEY,
-    })
-    const items: any[] = await ctx.runQuery(internal.queries.getItemsInternal, {
-      setKey: ACTIVE_SET_KEY,
-    })
+    const {
+      champions: allChampions,
+      traits,
+      items,
+    } = await loadActiveSetData(ctx, ['champions', 'traits', 'items'])
 
     const traitMap = new Map(traits.map((t) => [t.key || t._id, t]))
     const champions = allChampions.filter(
@@ -483,17 +478,39 @@ export const suggestWorldRunes = action({
   },
 })
 
-function getNativeCounts(team: any[]) {
+function getNativeCounts(team: Array<{key?: string; name?: string; traits?: Array<{id: string; name: string; amount: number}>}>, stars: Record<string, number> = {}) {
   const nativeCounts: Record<string, number> = {}
   for (const c of team) {
     if (c.traits) {
       for (const t of c.traits) {
-        const amount = getChampionTraitAmount(c, t)
+        const amount = getChampionTraitAmount(c, t, stars[c.key ?? ''])
         nativeCounts[t.id] = (nativeCounts[t.id] || 0) + amount
       }
     }
   }
   return nativeCounts
+}
+
+function countsWithEmblems(
+  nativeCounts: Record<string, number>,
+  emblemCounts: Record<string, number>,
+  teamSize: number,
+  team?: ReadonlyArray<{ key?: string; traits?: ReadonlyArray<{ id: string }> }>,
+  stars?: Record<string, number>,
+) {
+  const counts = { ...nativeCounts }
+  for (const [traitId, count] of Object.entries(emblemCounts)) {
+    const native = nativeCounts[traitId] ?? 0
+    if (traitId === 'DA_KDA19' && team) {
+      const holders = team.filter((c) => !c.traits?.some((trait) => trait.id === traitId))
+      const contributions = holders.map((c) => getEmblemTraitAmount(traitId, stars?.[c.key ?? ''] ?? 1))
+      contributions.sort((a, b) => b - a)
+      counts[traitId] = native + contributions.slice(0, count).reduce((sum, amount) => sum + amount, 0)
+    } else {
+      counts[traitId] = native + Math.min(count, Math.max(0, teamSize - native))
+    }
+  }
+  return counts
 }
 
 /**
@@ -510,15 +527,10 @@ function calculateTeamScoreFromCounts(
   team: Array<any>,
   setKey: string,
   targetTeamSize: number,
+  championStars: Record<string, number>,
+  findingSmeech: boolean,
 ): { score: number; balance: CompositionBalance } {
-  let rawTraitCounts: Record<string, number> = { ...nativeCounts }
-
-  // Add emblems
-  for (const [traitId, count] of Object.entries(emblemCounts)) {
-    const native = nativeCounts[traitId] || 0
-    const availableHolders = teamSize - native
-    rawTraitCounts[traitId] = native + Math.min(count, availableHolders)
-  }
+  const rawTraitCounts = countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
 
   let totalScore = scoreCoreTraitContribution(
     rawTraitCounts,
@@ -543,12 +555,12 @@ function calculateTeamScoreFromCounts(
   if (targetTeamSize === 7) {
     for (const c of team) {
       const cost = c.cost ?? 0
-      if (cost === 5) totalScore -= 50
+      if (cost >= 5) totalScore -= 50
       else if (cost === 4) totalScore -= 16
     }
   } else if (targetTeamSize === 8) {
     for (const c of team) {
-      if ((c.cost ?? 0) === 5) totalScore -= 25
+      if ((c.cost ?? 0) >= 5) totalScore -= 25
     }
   }
 
@@ -564,6 +576,17 @@ function calculateTeamScoreFromCounts(
     activeDefensiveTraitsCount,
   )
   totalScore += balance.scoreDelta
+
+  if (findingSmeech) {
+    // During the beam search, favor more completed synergies and then progress toward other first breakpoints.
+    // The final result is independently filtered by the actual number of activated traits.
+    for (const [traitId, count] of Object.entries(rawTraitCounts)) {
+      const trait = traitMap.get(traitId)
+      const first = trait?.effects?.[0]?.min_units
+      if (!trait || trait.unique || !first) continue
+      totalScore += count >= first ? 200 : 20 * count / first
+    }
+  }
 
   return { score: totalScore, balance }
 }
@@ -635,13 +658,10 @@ function isTeamComplete(
   emblemCounts: Record<string, number>,
   traitMap: Map<string, any>,
   teamSize: number,
+  team?: ReadonlyArray<{ key?: string; traits?: ReadonlyArray<{ id: string }> }>,
+  championStars?: Record<string, number>,
 ) {
-  const rawTraitCounts: Record<string, number> = { ...nativeCounts }
-  for (const [traitId, count] of Object.entries(emblemCounts)) {
-    const native = nativeCounts[traitId] || 0
-    const availableHolders = teamSize - native
-    rawTraitCounts[traitId] = native + Math.min(count, availableHolders)
-  }
+  const rawTraitCounts = countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
 
   for (const [traitId, count] of Object.entries(rawTraitCounts)) {
     if (count === 0) continue
@@ -669,14 +689,9 @@ function getActiveTraitsFromCounts(
   setKey?: string,
   team?: any[],
   mfOptionalTrait?: string | null,
+  championStars?: Record<string, number>,
 ) {
-  let displayCounts: Record<string, number> = { ...nativeCounts }
-
-  for (const [traitId, count] of Object.entries(emblemCounts)) {
-    const native = nativeCounts[traitId] || 0
-    const availableHolders = teamSize - native
-    displayCounts[traitId] = native + Math.min(count, availableHolders)
-  }
+  let displayCounts = countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
 
   if (
     setKey === 'TFTSet17' &&

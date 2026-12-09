@@ -3,6 +3,7 @@ import { action, internalMutation, mutation } from '../_generated/server'
 import { internal } from '../_generated/api'
 import { champion, item, trait, augment } from '../schema'
 import { profileChampionKit } from '../optimizerRoles'
+import { findActiveSet } from '../activeSet'
 
 /**
  * Community Dragon patch folder (e.g. 17.1). Change when the client ships Set 17 data.
@@ -21,6 +22,9 @@ const CHAMPION_PATH_PREFIXES = ['Characters/DA_', 'Characters/TFT18_'] as const
 
 /** tfttraits.json `set` field for the active set. */
 const SET_TRAITS_FILTER = 'TFTSet18'
+
+/** Display name stored on the `sets` row. */
+const SET_NAME = 'Enchanted Wilds'
 
 /** Exclude team-up / revival traits if present. */
 const TEAMUP_TRAIT_ID_PREFIX = 'TFT18_Teamup_'
@@ -314,6 +318,7 @@ type UpsertStats = {
   itemsUpdated: number
   augmentsInserted: number
   augmentsUpdated: number
+  rowsDeleted: number
 }
 
 // Action that fetches data from Community Dragon API and seeds the database
@@ -430,8 +435,8 @@ export const seedFromApi = action({
         key: t.trait_id,
         name: t.display_name,
         iconPath: t.icon_path,
-        unique: false,
-        isRegion: REGION_TRAIT_DISPLAY_NAMES.includes(t.display_name),
+        // Left unset unless known: insertAll keeps the hand-curated `unique` / `isRegion` of existing rows.
+        ...(REGION_TRAIT_DISPLAY_NAMES.includes(t.display_name) ? { isRegion: true } : {}),
         description: t.tooltip_text,
         innateConstants: flattenInnateConstants(t),
         effects: t?.conditional_trait_sets?.map((e) => ({
@@ -603,6 +608,11 @@ export const seedFromApi = action({
         items,
         augments,
         setKey: SET_TRAITS_FILTER,
+        meta: {
+          name: SET_NAME,
+          source: `Community Dragon ${CDRAGON_PATCH}`,
+          dataLevel: 'full' as const,
+        },
       },
     )
 
@@ -616,7 +626,16 @@ export const seedFromApi = action({
   },
 })
 
-/** Upserts one set’s snapshot by `(setKey, key)` — insert if missing, else replace. Other sets untouched. */
+/**
+ * Upserts one set's snapshot by `(setKey, key)` (insert if missing, else replace), prunes rows of that set that
+ * the new snapshot no longer contains, and records the set in `sets`. Other sets are untouched.
+ *
+ * Hand-edited fields of existing rows survive a reseed unless the new payload carries a value for them:
+ * champions `isLocked`, traits `unique` and `isRegion`. A champion's `detailedRole` is always kept.
+ * A table whose incoming array has no keyed rows is left as is (the source did not provide it).
+ * A set that is new to `sets` becomes active only when no set is active yet.
+ * Archived-only imports must not modify the active set or activate a newly inserted set.
+ */
 export const insertAll = internalMutation({
   args: {
     champions: v.array(champion),
@@ -624,6 +643,13 @@ export const insertAll = internalMutation({
     items: v.array(item),
     augments: v.array(augment),
     setKey: v.string(),
+    archivedOnly: v.optional(v.boolean()),
+    meta: v.object({
+      name: v.optional(v.string()),
+      patch: v.optional(v.string()),
+      source: v.string(),
+      dataLevel: v.union(v.literal('full'), v.literal('partial')),
+    }),
   },
   returns: v.object({
     championsInserted: v.number(),
@@ -634,8 +660,17 @@ export const insertAll = internalMutation({
     itemsUpdated: v.number(),
     augmentsInserted: v.number(),
     augmentsUpdated: v.number(),
+    rowsDeleted: v.number(),
   }),
-  handler: async ({ db }, { champions, traits, items, augments, setKey }) => {
+  handler: async ({ db }, { champions, traits, items, augments, setKey, meta, archivedOnly }) => {
+    const existingSet = await db
+      .query('sets')
+      .withIndex('by_setKey', (q) => q.eq('setKey', setKey))
+      .unique()
+    if (archivedOnly && existingSet?.status === 'active') {
+      throw new Error(`Cannot import ${setKey} as archived: it is the active set`)
+    }
+
     let championsInserted = 0
     let championsUpdated = 0
     let traitsInserted = 0
@@ -644,24 +679,26 @@ export const insertAll = internalMutation({
     let itemsUpdated = 0
     let augmentsInserted = 0
     let augmentsUpdated = 0
+    let rowsDeleted = 0
 
+    const validChampionKeys = new Set<string>()
     for (const c of champions) {
       if (!c.key) continue
+      validChampionKeys.add(c.key)
       const payload = { ...c, setKey }
       const existing = await db
         .query('champions')
         .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey).eq('key', c.key))
         .unique()
       if (existing) {
-        // Do NOT update field detailedRole when updating existing champions (preserve existing)
         const payloadToUpdate = {
           ...payload,
-          ...(existing.isLocked !== undefined ? { isLocked: existing.isLocked } : {}),
+          ...(payload.isLocked === undefined && existing.isLocked !== undefined
+            ? { isLocked: existing.isLocked }
+            : {}),
           ...(existing.detailedRole !== undefined ? { detailedRole: existing.detailedRole } : {}),
         }
-        delete (payloadToUpdate as any).role
-        delete (payloadToUpdate as any).rawRole
-        await db.replace(existing._id, payloadToUpdate)
+        await db.replace('champions', existing._id, payloadToUpdate)
         championsUpdated++
       } else {
         // Newly inserted champion: assign initial detailedRole via deterministic profiler
@@ -673,27 +710,53 @@ export const insertAll = internalMutation({
         championsInserted++
       }
     }
+    if (validChampionKeys.size > 0) {
+      const stale = await db
+        .query('champions')
+        .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey))
+        .collect()
+      for (const ex of stale) {
+        if (ex.key && !validChampionKeys.has(ex.key)) {
+          await db.delete('champions', ex._id)
+          rowsDeleted++
+        }
+      }
+    }
 
+    const validTraitKeys = new Set<string>()
     for (const t of traits) {
       if (!t.key) continue
+      validTraitKeys.add(t.key)
       const payload = { ...t, setKey }
       const existing = await db
         .query('traits')
         .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey).eq('key', t.key))
         .unique()
       if (existing) {
-        // Do not update field unique in traits table (preserve existing.unique and existing.isRegion)
-        const { unique: _tUnique, ...restPayload } = payload as any
         const payloadToUpdate = {
-          ...restPayload,
-          ...(existing.unique !== undefined ? { unique: existing.unique } : {}),
-          ...(existing.isRegion !== undefined ? { isRegion: existing.isRegion } : {}),
+          ...payload,
+          ...(payload.unique === undefined && existing.unique !== undefined ? { unique: existing.unique } : {}),
+          ...(payload.isRegion === undefined && existing.isRegion !== undefined
+            ? { isRegion: existing.isRegion }
+            : {}),
         }
-        await db.replace(existing._id, payloadToUpdate)
+        await db.replace('traits', existing._id, payloadToUpdate)
         traitsUpdated++
       } else {
         await db.insert('traits', payload)
         traitsInserted++
+      }
+    }
+    if (validTraitKeys.size > 0) {
+      const stale = await db
+        .query('traits')
+        .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey))
+        .collect()
+      for (const ex of stale) {
+        if (ex.key && !validTraitKeys.has(ex.key)) {
+          await db.delete('traits', ex._id)
+          rowsDeleted++
+        }
       }
     }
 
@@ -707,21 +770,23 @@ export const insertAll = internalMutation({
         .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey).eq('key', i.key))
         .unique()
       if (existing) {
-        await db.replace(existing._id, payload)
+        await db.replace('items', existing._id, payload)
         itemsUpdated++
       } else {
         await db.insert('items', payload)
         itemsInserted++
       }
     }
-
-    const existingItems = await db
-      .query('items')
-      .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey))
-      .collect()
-    for (const ex of existingItems) {
-      if (ex.key && !validItemKeys.has(ex.key)) {
-        await db.delete(ex._id)
+    if (validItemKeys.size > 0) {
+      const stale = await db
+        .query('items')
+        .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey))
+        .collect()
+      for (const ex of stale) {
+        if (ex.key && !validItemKeys.has(ex.key)) {
+          await db.delete('items', ex._id)
+          rowsDeleted++
+        }
       }
     }
 
@@ -735,22 +800,39 @@ export const insertAll = internalMutation({
         .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey).eq('key', a.key))
         .unique()
       if (existing) {
-        await db.replace(existing._id, payload)
+        await db.replace('augments', existing._id, payload)
         augmentsUpdated++
       } else {
         await db.insert('augments', payload)
         augmentsInserted++
       }
     }
-
-    const existingAugments = await db
-      .query('augments')
-      .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey))
-      .collect()
-    for (const ex of existingAugments) {
-      if (ex.key && !validAugmentKeys.has(ex.key)) {
-        await db.delete(ex._id)
+    if (validAugmentKeys.size > 0) {
+      const stale = await db
+        .query('augments')
+        .withIndex('by_setKey_and_key', (q) => q.eq('setKey', setKey))
+        .collect()
+      for (const ex of stale) {
+        if (ex.key && !validAugmentKeys.has(ex.key)) {
+          await db.delete('augments', ex._id)
+          rowsDeleted++
+        }
       }
+    }
+
+    const setRow = {
+      setKey,
+      source: meta.source,
+      dataLevel: meta.dataLevel,
+      seededAt: Date.now(),
+      ...(meta.name !== undefined ? { name: meta.name } : {}),
+      ...(meta.patch !== undefined ? { patch: meta.patch } : {}),
+    }
+    if (existingSet) {
+      await db.patch('sets', existingSet._id, setRow)
+    } else {
+      const status = archivedOnly || (await findActiveSet(db)) ? 'archived' : 'active'
+      await db.insert('sets', { ...setRow, status })
     }
 
     return {
@@ -762,6 +844,7 @@ export const insertAll = internalMutation({
       itemsUpdated,
       augmentsInserted,
       augmentsUpdated,
+      rowsDeleted,
     }
   },
 })
