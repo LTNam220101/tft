@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ArcadeRouteImport } from './routes/arcade'
 import { Route as BuilderRouteImport } from './routes/builder'
+import { Route as ItemsRouteImport } from './routes/items'
 import { Route as RollRouteImport } from './routes/roll'
 import { Route as PlayerNameTagRouteImport } from './routes/player.$name.$tag'
 
@@ -30,6 +31,11 @@ const BuilderRoute = BuilderRouteImport.update({
   path: '/builder',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ItemsRoute = ItemsRouteImport.update({
+  id: '/items',
+  path: '/items',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RollRoute = RollRouteImport.update({
   id: '/roll',
   path: '/roll',
@@ -45,6 +51,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
+  '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
@@ -52,6 +59,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
+  '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
@@ -60,21 +68,31 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
+  '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/arcade' | '/builder' | '/roll' | '/player/$name/$tag'
+  fullPaths:
+    '/' | '/arcade' | '/builder' | '/items' | '/roll' | '/player/$name/$tag'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/arcade' | '/builder' | '/roll' | '/player/$name/$tag'
-  id: '__root__' | '/' | '/arcade' | '/builder' | '/roll' | '/player/$name/$tag'
+  to: '/' | '/arcade' | '/builder' | '/items' | '/roll' | '/player/$name/$tag'
+  id:
+    | '__root__'
+    | '/'
+    | '/arcade'
+    | '/builder'
+    | '/items'
+    | '/roll'
+    | '/player/$name/$tag'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ArcadeRoute: typeof ArcadeRoute
   BuilderRoute: typeof BuilderRoute
+  ItemsRoute: typeof ItemsRoute
   RollRoute: typeof RollRoute
   PlayerNameTagRoute: typeof PlayerNameTagRoute
 }
@@ -102,6 +120,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BuilderRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/items': {
+      id: '/items'
+      path: '/items'
+      fullPath: '/items'
+      preLoaderRoute: typeof ItemsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/roll': {
       id: '/roll'
       path: '/roll'
@@ -123,6 +148,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ArcadeRoute: ArcadeRoute,
   BuilderRoute: BuilderRoute,
+  ItemsRoute: ItemsRoute,
   RollRoute: RollRoute,
   PlayerNameTagRoute: PlayerNameTagRoute,
 }
