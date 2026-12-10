@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { createFileRoute } from '@tanstack/react-router'
 import { useAction, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { COLLAB_TRAIT_ID, SMEECH_UNLOCK, getChampionSlotCost, getSetLabel } from "../../convex/gameRules";
+import { SMEECH_UNLOCK, getChampionSlotCost, getSetLabel } from "../../convex/gameRules";
 import { buildTraitTooltipRows } from "../traitTooltip";
 import type { CSSProperties } from "react";
 import { getImageUrl } from "~/utils";
@@ -131,13 +131,15 @@ function HomeComponent() {
     const championCosts = isSet19 ? [1, 2, 3, 4, 5, 7] : [1, 2, 3, 4, 5];
     const items = useQuery(api.queries.getItems, {}) || [];
     const allChampions = useQuery(api.queries.listChampions, {}) || [];
+    const collabPresets = useQuery(api.content.list, isSet19 ? { kind: "collab", setKey: activeSet.setKey } : "skip");
 
     const [selectedEmblemKeys, setSelectedEmblemKeys] = useState<string[]>([]);
     const [selectedChampIds, setSelectedChampIds] = useState<string[]>([]);
     const [blockedChampIds, setBlockedChampIds] = useState<string[]>([]);
     const [teamSize, setTeamSize] = useState(9);
     const [optMode, setOptMode] = useState<"wide" | "deep" | "bronze">("wide");
-    const [collabChampionIds, setCollabChampionIds] = useState<Array<string>>([]);
+    const [collabPresetKey, setCollabPresetKey] = useState("");
+    const selectedCollab = collabPresets?.find((entry) => entry.key === collabPresetKey);
     const [unlockSmeech, setUnlockSmeech] = useState(false);
     const findingSmeech = isSet19 && unlockSmeech;
     const searchLevel = findingSmeech ? SMEECH_UNLOCK.level : teamSize;
@@ -197,7 +199,7 @@ function HomeComponent() {
                 mode: parsedMode,
                 mustHaveChampIds: forcedIds,
                 blockedChampIds: [],
-                collabChampionIds: isSet19 ? collabChampionIds : undefined,
+                collabPresetKey: selectedCollab?.key,
                 unlockSmeech: findingSmeech,
             });
             setResults(res);
@@ -317,7 +319,7 @@ function HomeComponent() {
                 mode: optMode,
                 mustHaveChampIds: selectedChampIds,
                 blockedChampIds: blockedChampIds,
-                collabChampionIds: isSet19 ? collabChampionIds : undefined,
+                collabPresetKey: selectedCollab?.key,
                 unlockSmeech: findingSmeech,
             });
             setResults(res);
@@ -332,7 +334,7 @@ function HomeComponent() {
         emblems: { label: "Emblems", summary: `${selectedEmblemKeys.length} selected`, clear: () => setSelectedEmblemKeys([]), count: selectedEmblemKeys.length },
         include: { label: "Include", summary: `${selectedChampSlots} / ${searchLevel} slots`, clear: () => setSelectedChampIds([]), count: selectedChampIds.length },
         block: { label: "Block", summary: `${blockedChampIds.length} blocked`, clear: () => setBlockedChampIds([]), count: blockedChampIds.length },
-        collab: { label: "Collab", summary: `${collabChampionIds.length} assigned`, clear: () => { setCollabChampionIds([]); setResults(null); }, count: collabChampionIds.length },
+        collab: { label: "Collab", summary: selectedCollab?.title ?? "No group selected", clear: () => { setCollabPresetKey(""); setResults(null); }, count: selectedCollab ? 1 : 0 },
     };
     const pickerTabs: Array<Picker> = isSet19 ? ["emblems", "include", "block", "collab"] : ["emblems", "include", "block"];
     const picker = !isSet19 && pickerTab === "collab" ? "emblems" : pickerTab;
@@ -341,10 +343,13 @@ function HomeComponent() {
     const search = pickerSearch.trim().toLowerCase();
     const matchesSearch = (name?: string) => !search || name?.toLowerCase().includes(search);
     const pickerEmblems = picker === "emblems" ? emblems.filter(({ name }) => matchesSearch(name)) : [];
-    const pickerChampions = picker !== "emblems" ? allChampions.filter((champ) =>
-        (pickerCost === null || champ.cost === pickerCost) && matchesSearch(champ.name) &&
-        (picker !== "collab" || !champ.traits?.some((trait) => trait.id === COLLAB_TRAIT_ID)),
+    const pickerChampions = picker === "include" || picker === "block" ? allChampions.filter((champ) =>
+        (pickerCost === null || champ.cost === pickerCost) && matchesSearch(champ.name),
     ) : [];
+    const collabNames = useMemo(() => new Map(allChampions.map((champ) => [champ.key, champ.name])), [allChampions]);
+    const visibleCollabs = picker === "collab" ? collabPresets?.filter((entry) =>
+        matchesSearch(entry.title) || entry.keys.some((key) => matchesSearch(collabNames.get(key))),
+    ) : undefined;
 
     return (
         <div className="min-h-screen bg-[#0a0a0f] text-gray-100 font-sans p-4 md:p-8">
@@ -402,13 +407,13 @@ function HomeComponent() {
                                     <div className="mt-2 space-y-2">
                                         <input
                                             type="search"
-                                            aria-label={picker === "emblems" ? "Search emblems" : "Search champions"}
-                                            placeholder={picker === "emblems" ? "Search emblems…" : "Search champions…"}
+                                            aria-label={picker === "emblems" ? "Search emblems" : picker === "collab" ? "Search Collab groups" : "Search champions"}
+                                            placeholder={picker === "emblems" ? "Search emblems…" : picker === "collab" ? "Search group or champion…" : "Search champions…"}
                                             value={pickerSearch}
                                             onChange={(event) => setPickerSearch(event.target.value)}
                                             className="w-full rounded-lg border border-white/15 bg-gray-950/60 px-2.5 py-1.5 text-base sm:text-sm"
                                         />
-                                        {picker !== "emblems" && (
+                                        {(picker === "include" || picker === "block") && (
                                             <div className="flex flex-wrap gap-1" role="group" aria-label="Champion cost">
                                                 {[null, ...championCosts].map((cost) => (
                                                     <button key={cost ?? "all"} type="button" aria-pressed={pickerCost === cost}
@@ -421,7 +426,20 @@ function HomeComponent() {
                                         )}
                                         <div tabIndex={0} role="region" aria-label={`${currentPicker.label} list`}
                                             className="h-40 overflow-y-auto rounded-lg border border-white/10 bg-gray-950/40 p-2 custom-scrollbar sm:h-44">
-                                            {pickerEmblems.length === 0 && pickerChampions.length === 0 ? (
+                                            {picker === "collab" ? (
+                                                <div className="space-y-1">
+                                                    {visibleCollabs === undefined ? <p className="text-xs text-gray-400">Loading Collab groups…</p> : visibleCollabs.length === 0 ? (
+                                                        <p className="text-xs text-gray-400">No groups found.</p>
+                                                    ) : visibleCollabs.map((entry) => (
+                                                        <button key={entry.key} type="button" aria-pressed={selectedCollab?.key === entry.key} disabled={pickerLocked}
+                                                            onClick={() => { setCollabPresetKey(entry.key); setResults(null); }}
+                                                            className="block w-full rounded-lg border border-white/10 px-2 py-1.5 text-left text-xs hover:bg-white/10 aria-pressed:border-amber-400 aria-pressed:bg-amber-500/15">
+                                                            <span className="block font-bold">{entry.title}</span>
+                                                            <span className="text-gray-300">{entry.keys.map((key) => collabNames.get(key) ?? key).join(", ")}</span>
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            ) : pickerEmblems.length === 0 && pickerChampions.length === 0 ? (
                                                 <p className="py-5 text-center text-sm text-gray-400">No matches.</p>
                                             ) : (
                                                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-8 lg:grid-cols-4">
@@ -445,17 +463,13 @@ function HomeComponent() {
                                                         );
                                                     })}
                                                     {pickerChampions.map((champ) => {
-                                                        const selected = (picker === "include" ? selectedChampIds : picker === "block" ? blockedChampIds : collabChampionIds).includes(champ._id);
+                                                        const selected = (picker === "include" ? selectedChampIds : blockedChampIds).includes(champ._id);
                                                         return (
                                                             <button key={champ._id} type="button" title={championTitle(champ)} aria-label={champ.name} aria-pressed={selected}
                                                                 disabled={pickerLocked || (picker === "include" && findingSmeech && champ._id === smeechId)}
                                                                 onClick={() => {
                                                                     if (picker === "include") toggleChamp(champ._id);
-                                                                    else if (picker === "block") toggleBlockChamp(champ._id);
-                                                                    else {
-                                                                        setCollabChampionIds((ids) => selected ? ids.filter((id) => id !== champ._id) : [...ids, champ._id]);
-                                                                        setResults(null);
-                                                                    }
+                                                                    else toggleBlockChamp(champ._id);
                                                                 }}
                                                                 className="min-w-0 rounded-lg border border-white/10 p-1 text-xs hover:bg-white/10 aria-pressed:border-amber-400 aria-pressed:bg-amber-500/15 disabled:opacity-40">
                                                                 <span className="relative block">

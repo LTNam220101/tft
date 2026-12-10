@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { createFileRoute } from '@tanstack/react-router'
+import { Link, createFileRoute } from '@tanstack/react-router'
 import { useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { getSetLabel } from '../../convex/gameRules'
@@ -132,6 +132,8 @@ function Planner({ items }: { items: ReadonlyArray<Doc<'items'>> }) {
                             <h3 className="text-sm font-bold">{recipe.item.name}</h3>
                         </div>
                         <p className="text-xs text-gray-300">{recipe.parts.map(({ name }) => name).join(' + ')}</p>
+                        {recipe.item.key && <Link to="/guides" search={{ item: recipe.item.key }}
+                            className="self-start text-xs font-semibold text-amber-200 hover:underline">Who uses this item? →</Link>}
                         <div className="mt-auto flex min-h-7 items-center justify-between gap-2">
                             {missing.length === 0 ? <>
                                 <span className="text-xs font-semibold text-emerald-300">Ready to craft</span>

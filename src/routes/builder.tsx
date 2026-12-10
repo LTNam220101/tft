@@ -9,6 +9,9 @@ import { buildTraitTooltipRows } from "../traitTooltip";
 import { BuilderBoard3D } from "~/arena/BuilderBoard3D";
 import { encodeComp } from "~/rollGame/compParam";
 import { AugmentsModal } from "../AugmentsModal";
+import { PivotFinder } from "../BuilderPivotFinder";
+import { SavedBoards } from "../SavedBoards";
+import type { BoardUnit } from "../SavedBoards";
 
 const TITLE = "TFT Team Builder — T-Flex-T"
 const DESCRIPTION = "Build and simulate TFT team compositions on a hex board — place champions, equip items, and track active trait synergies in real time."
@@ -69,19 +72,21 @@ function computeTraits(
     itemsByKey: Map<string, any>,
     champStars: Readonly<Record<string, number>>,
     traitByName: Map<string, string>,
+    freshKey?: string,
 ): ActiveTrait[] {
     const counts: Record<string, number> = {};
     for (const key of slots) {
         if (!key) continue;
         const champ = champByKey.get(key);
+        const star = key === freshKey ? 1 : champStars[key] ?? 1;
         for (const t of champ?.traits ?? []) {
-            const amount = getChampionTraitAmount(champ, t, champStars[key]);
+            const amount = getChampionTraitAmount(champ, t, star);
             counts[t.id] = (counts[t.id] || 0) + amount;
         }
-        for (const itemKey of champItems[key] ?? []) {
+        for (const itemKey of (key === freshKey ? undefined : champItems[key]) ?? []) {
             const traitKey = getEmblemTraitKey(itemsByKey.get(itemKey), traitByName);
             if (traitKey && !champ?.traits?.some((t: { id: string }) => t.id === traitKey)) {
-                counts[traitKey] = (counts[traitKey] || 0) + getEmblemTraitAmount(traitKey, champStars[key] ?? 1);
+                counts[traitKey] = (counts[traitKey] || 0) + getEmblemTraitAmount(traitKey, star);
             }
         }
     }
@@ -775,6 +780,35 @@ function BuilderComponent() {
     const boardChampKeys = useMemo(() => new Set(slots.filter(Boolean) as string[]), [slots]);
     // Stars set here become the roll targets; unset ones default to 2★.
     const rollComp = encodeComp([...boardChampKeys].map((key) => ({ key, star: champStars[key] ?? 2 })));
+    const boardUnits = slots.flatMap((key, hex): Array<BoardUnit> => key ? [
+        { key, hex, star: champStars[key], items: champItems[key] ?? [] },
+    ] : []);
+
+    function replaceBoard(units: Array<BoardUnit>) {
+        const nextSlots = slots.map(() => null as string | null);
+        const nextStars: typeof champStars = {};
+        const nextItems: typeof champItems = {};
+        let skipped = false;
+        for (const unit of units) {
+            if (!champByKey.has(unit.key)) {
+                skipped = true;
+                continue;
+            }
+            nextSlots[unit.hex] = unit.key;
+            if (unit.star !== undefined) nextStars[unit.key] = unit.star;
+            const items = unit.items.filter(key => itemsByKey.has(key));
+            if (items.length) nextItems[unit.key] = items;
+            if (items.length !== unit.items.length) skipped = true;
+        }
+        setSlots(nextSlots);
+        setChampStars(nextStars);
+        setChampItems(nextItems);
+        setSelectedKey(null);
+        setTeamCritique(null);
+        setUpgradeResults(null);
+        setShowUpgrade(false);
+        return skipped ? "Unavailable champions or items were skipped." : "";
+    }
 
     const selectedChamp = selectedKey ? champByKey.get(selectedKey) ?? null : null;
     const selectedStar  = (selectedKey ? champStars[selectedKey] : null) ?? 1 as 1 | 2 | 3;
@@ -1104,12 +1138,16 @@ function BuilderComponent() {
                     {/* Board — shrinks slightly when stat panel is open */}
                     <div className="min-w-0 space-y-3" style={{ flex: selectedChamp ? "1 1 0" : "1 1 auto" }}>
                         <div className="bg-[#16161f] rounded-2xl border border-white/5 p-4">
-                            <div className="flex justify-between items-center mb-3">
+                            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-xs font-bold uppercase tracking-widest text-gray-500">
                                     Board <span className="text-amber-400 font-mono">{boardCount}</span>
                                     <span className="text-gray-600"> / 10</span>
                                 </span>
-                                <div className="flex items-center gap-3">
+                                <div className="flex flex-wrap items-center gap-3">
+                                    {activeSet?.setKey && (
+                                        <SavedBoards key={activeSet.setKey} setKey={activeSet.setKey} boardUnits={boardUnits}
+                                            champions={champByKey} busy={critiqueLoading || upgradeBusy} onLoad={replaceBoard} />
+                                    )}
                                     <Link
                                         to="/roll"
                                         search={{ comp: rollComp }}
@@ -1179,6 +1217,22 @@ function BuilderComponent() {
                                 </button>
                             </div>
                         </div>
+
+                        {activeSet?.setKey && <PivotFinder
+                            slots={slots}
+                            units={boardUnits}
+                            champions={champByKey}
+                            setKey={activeSet.setKey}
+                            slotsUsed={boardCount}
+                            busy={critiqueLoading || upgradeBusy}
+                            evaluate={(keys, freshKey) => computeTraits(keys, champByKey, traitByKey, champItems, itemsByKey, champStars, traitByName, freshKey)}
+                            onApply={(pivot) => {
+                                replaceBoard([
+                                    ...boardUnits.filter(unit => unit.key !== pivot.remove?.key),
+                                    { key: pivot.add.key, hex: pivot.hex, star: 1, items: [] },
+                                ]);
+                            }}
+                        />}
 
                         {/* Upgrade results */}
                         {showUpgrade && (

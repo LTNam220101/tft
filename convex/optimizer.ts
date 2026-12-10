@@ -1,6 +1,8 @@
 import type { CompositionBalance } from './optimizerRoles'
 import { v } from 'convex/values'
+import { internal } from './_generated/api'
 import { action } from './_generated/server'
+import type { ActionCtx } from './_generated/server'
 import { loadActiveSetData } from './activeSet'
 import {
   applyMissFortuneOptionalTraitToCounts,
@@ -17,6 +19,11 @@ import {
   setSpecificTeamScoreDelta,
 } from './optimizerSetBonuses'
 
+async function getCollabKeys(ctx: ActionCtx, setKey: string, key: string): Promise<Set<string>> {
+  const members: Array<string> = await ctx.runQuery(internal.content.collabMembers, { setKey, key })
+  return new Set(members)
+}
+
 /** Minimum distinct active region traits for `suggestWorldRunes` (tune per set if the mode rules change). */
 const WORLD_RUNE_MIN_ACTIVE_REGIONS = 4
 
@@ -31,7 +38,7 @@ export const suggestTeams = action({
     mustHaveChampIds: v.optional(v.array(v.string())), // IDs of champions to force include
     blockedChampIds: v.optional(v.array(v.string())), // IDs of champions to exclude
     championStars: v.optional(v.record(v.string(), v.union(v.literal(1), v.literal(2), v.literal(3)))),
-    collabChampionIds: v.optional(v.array(v.string())),
+    collabPresetKey: v.optional(v.string()),
     unlockSmeech: v.optional(v.boolean()),
   },
   handler: async (
@@ -43,7 +50,7 @@ export const suggestTeams = action({
       mustHaveChampIds = [],
       blockedChampIds = [],
       championStars = {},
-      collabChampionIds = [],
+      collabPresetKey,
       unlockSmeech = false,
     },
   ) => {
@@ -58,9 +65,11 @@ export const suggestTeams = action({
     const findingSmeech = isSet19 && unlockSmeech
     const mode = isSet19 && requestedMode === 'bronze' ? 'wide' : requestedMode
     const collabName = traits.find((t) => t.key === COLLAB_TRAIT_ID)?.name
-    const collabIds = new Set(collabChampionIds)
-    const allChampions = isSet19 && collabName && collabIds.size
-      ? roster.map((c) => collabIds.has(c._id) && !c.traits?.some((t) => t.id === COLLAB_TRAIT_ID)
+    const collabKeys = isSet19 && collabPresetKey
+      ? await getCollabKeys(ctx, setKey, collabPresetKey)
+      : null
+    const allChampions = collabName && collabKeys
+      ? roster.map((c) => c.key && collabKeys.has(c.key) && !c.traits?.some((t) => t.id === COLLAB_TRAIT_ID)
           ? { ...c, traits: [...(c.traits ?? []), { id: COLLAB_TRAIT_ID, name: collabName, amount: 1 }] }
           : c)
       : roster

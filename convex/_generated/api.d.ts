@@ -9,6 +9,11 @@
  */
 
 import type * as activeSet from "../activeSet.js";
+import type * as cmsAccess from "../cmsAccess.js";
+import type * as collabPresets from "../collabPresets.js";
+import type * as content from "../content.js";
+import type * as contentDefaults from "../contentDefaults.js";
+import type * as contentModel from "../contentModel.js";
 import type * as gameRules from "../gameRules.js";
 import type * as mutations_champions from "../mutations/champions.js";
 import type * as mutations_seed from "../mutations/seed.js";
@@ -18,6 +23,7 @@ import type * as optimizerRoles from "../optimizerRoles.js";
 import type * as optimizerSetBonuses from "../optimizerSetBonuses.js";
 import type * as queries from "../queries.js";
 import type * as riot from "../riot.js";
+import type * as set19BuildSamples from "../set19BuildSamples.js";
 import type * as sets from "../sets.js";
 import type * as typesafe from "../typesafe.js";
 import type * as typesafeCritique from "../typesafeCritique.js";
@@ -33,6 +39,11 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   activeSet: typeof activeSet;
+  cmsAccess: typeof cmsAccess;
+  collabPresets: typeof collabPresets;
+  content: typeof content;
+  contentDefaults: typeof contentDefaults;
+  contentModel: typeof contentModel;
   gameRules: typeof gameRules;
   "mutations/champions": typeof mutations_champions;
   "mutations/seed": typeof mutations_seed;
@@ -42,6 +53,7 @@ declare const fullApi: ApiFromModules<{
   optimizerSetBonuses: typeof optimizerSetBonuses;
   queries: typeof queries;
   riot: typeof riot;
+  set19BuildSamples: typeof set19BuildSamples;
   sets: typeof sets;
   typesafe: typeof typesafe;
   typesafeCritique: typeof typesafeCritique;

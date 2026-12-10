@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
 import type { Infer } from 'convex/values'
+import { cmsRole, contentKind, contentValue } from './contentModel'
 
 // Champion schema based on tftchampions-teamplanner.json
 export const champion = v.object({
@@ -116,6 +117,18 @@ export default defineSchema({
     .index('by_setKey_and_key', ['setKey', 'key'])
     .index('by_setKey_and_tier', ['setKey', 'tier']),
   sets: defineTable(gameSet).index('by_setKey', ['setKey']).index('by_status', ['status']),
+  contentOverrides: defineTable({
+    setKey: v.string(),
+    kind: contentKind,
+    key: v.string(),
+    value: contentValue,
+    updatedAt: v.number(),
+  }).index('by_set_kind_key', ['setKey', 'kind', 'key']),
+  cmsRoles: defineTable({
+    email: v.string(),
+    role: cmsRole,
+    updatedBy: v.string(),
+  }).index('by_email', ['email']),
 })
 
 export type Champion = Infer<typeof champion>
