@@ -19,6 +19,7 @@ import { Route as RollRouteImport } from './routes/roll'
 import { Route as RollOddsRouteImport } from './routes/roll-odds'
 import { Route as SsoCallbackRouteImport } from './routes/sso-callback'
 import { Route as StatsRouteImport } from './routes/stats'
+import { Route as MetaVnRouteImport } from './routes/meta.vn'
 import { Route as PlayerNameTagRouteImport } from './routes/player.$name.$tag'
 
 const IndexRoute = IndexRouteImport.update({
@@ -71,6 +72,11 @@ const StatsRoute = StatsRouteImport.update({
   path: '/stats',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MetaVnRoute = MetaVnRouteImport.update({
+  id: '/meta/vn',
+  path: '/meta/vn',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayerNameTagRoute = PlayerNameTagRouteImport.update({
   id: '/player/$name/$tag',
   path: '/player/$name/$tag',
@@ -88,6 +94,7 @@ export interface FileRoutesByFullPath {
   '/roll-odds': typeof RollOddsRoute
   '/sso-callback': typeof SsoCallbackRoute
   '/stats': typeof StatsRoute
+  '/meta/vn': typeof MetaVnRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRoutesByTo {
@@ -101,6 +108,7 @@ export interface FileRoutesByTo {
   '/roll-odds': typeof RollOddsRoute
   '/sso-callback': typeof SsoCallbackRoute
   '/stats': typeof StatsRoute
+  '/meta/vn': typeof MetaVnRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRoutesById {
@@ -115,6 +123,7 @@ export interface FileRoutesById {
   '/roll-odds': typeof RollOddsRoute
   '/sso-callback': typeof SsoCallbackRoute
   '/stats': typeof StatsRoute
+  '/meta/vn': typeof MetaVnRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRouteTypes {
@@ -130,6 +139,7 @@ export interface FileRouteTypes {
     | '/roll-odds'
     | '/sso-callback'
     | '/stats'
+    | '/meta/vn'
     | '/player/$name/$tag'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -143,6 +153,7 @@ export interface FileRouteTypes {
     | '/roll-odds'
     | '/sso-callback'
     | '/stats'
+    | '/meta/vn'
     | '/player/$name/$tag'
   id:
     | '__root__'
@@ -156,6 +167,7 @@ export interface FileRouteTypes {
     | '/roll-odds'
     | '/sso-callback'
     | '/stats'
+    | '/meta/vn'
     | '/player/$name/$tag'
   fileRoutesById: FileRoutesById
 }
@@ -170,6 +182,7 @@ export interface RootRouteChildren {
   RollOddsRoute: typeof RollOddsRoute
   SsoCallbackRoute: typeof SsoCallbackRoute
   StatsRoute: typeof StatsRoute
+  MetaVnRoute: typeof MetaVnRoute
   PlayerNameTagRoute: typeof PlayerNameTagRoute
 }
 
@@ -245,6 +258,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof StatsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/meta/vn': {
+      id: '/meta/vn'
+      path: '/meta/vn'
+      fullPath: '/meta/vn'
+      preLoaderRoute: typeof MetaVnRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/player/$name/$tag': {
       id: '/player/$name/$tag'
       path: '/player/$name/$tag'
@@ -266,6 +286,7 @@ const rootRouteChildren: RootRouteChildren = {
   RollOddsRoute: RollOddsRoute,
   SsoCallbackRoute: SsoCallbackRoute,
   StatsRoute: StatsRoute,
+  MetaVnRoute: MetaVnRoute,
   PlayerNameTagRoute: PlayerNameTagRoute,
 }
 export const routeTree = rootRouteImport

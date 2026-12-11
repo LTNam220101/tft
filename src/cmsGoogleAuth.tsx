@@ -10,7 +10,10 @@ export function CmsClerkProvider({ children }: { children: ReactNode }) {
     return <ClerkProvider publishableKey={publishableKey}>{children}</ClerkProvider>
 }
 
-function GoogleButton() {
+type GoogleSignInOptions = { returnTo: '/cms' | '/meta/vn'; description: string }
+type SessionProps = GoogleSignInOptions & { children: (signOut: () => void) => ReactNode }
+
+function GoogleButton({ returnTo, description }: GoogleSignInOptions) {
     const { isLoaded, signIn } = useSignIn()
     const [pending, setPending] = useState(false)
     const [error, setError] = useState('')
@@ -22,8 +25,8 @@ function GoogleButton() {
         try {
             await signIn.authenticateWithRedirect({
                 strategy: 'oauth_google',
-                redirectUrl: '/sso-callback',
-                redirectUrlComplete: '/cms',
+                redirectUrl: returnTo === '/cms' ? '/sso-callback' : '/sso-callback?destination=vn-meta',
+                redirectUrlComplete: returnTo,
             })
         } catch {
             setPending(false)
@@ -32,7 +35,7 @@ function GoogleButton() {
     }
 
     return <div className="max-w-md space-y-3 rounded-xl border border-white/10 bg-[#16161f] p-4">
-        <p className="text-sm text-gray-300">Sign in with an authorized Google account to edit content.</p>
+        <p className="text-sm text-gray-300">{description}</p>
         <button type="button" onClick={startGoogleSignIn} disabled={!isLoaded || pending}
             className="rounded-lg bg-white px-4 py-2 text-sm font-semibold text-gray-950 hover:bg-gray-200 disabled:opacity-50">
             {pending ? 'Redirecting to Google…' : 'Continue with Google'}
@@ -41,20 +44,20 @@ function GoogleButton() {
     </div>
 }
 
-function CmsSessionGate({ children }: { children: (signOut: () => void) => ReactNode }) {
+function CmsSessionGate({ children, returnTo, description }: SessionProps) {
     const { isLoaded, isSignedIn } = useAuth()
     const { isLoading, isAuthenticated } = useConvexAuth()
     const clerk = useClerk()
     const signOut = () => { void clerk.signOut() }
     if (!isLoaded || isLoading) return <p role="status" className="text-sm text-gray-300">Checking sign-in…</p>
-    if (!isSignedIn) return <GoogleButton />
+    if (!isSignedIn) return <GoogleButton returnTo={returnTo} description={description} />
     if (!isAuthenticated) return <p role="alert" className="text-sm text-red-300">
         Could not verify the Clerk session. <button type="button" className="underline" onClick={signOut}>Sign out and retry</button>
     </p>
     return children(signOut)
 }
 
-function ScopedCmsClient({ children }: { children: (signOut: () => void) => ReactNode }) {
+function ScopedCmsClient(props: SessionProps) {
     const url = useConvex().url
     const [client, setClient] = useState<ConvexReactClient | null>(null)
     useEffect(() => {
@@ -65,10 +68,12 @@ function ScopedCmsClient({ children }: { children: (signOut: () => void) => Reac
     }, [url])
     if (!client) return <p role="status" className="text-sm text-gray-300">Connecting to the CMS…</p>
     return <ConvexProviderWithClerk client={client} useAuth={useAuth}>
-        <CmsSessionGate>{children}</CmsSessionGate>
+        <CmsSessionGate {...props} />
     </ConvexProviderWithClerk>
 }
 
-export function CmsGoogleAuth({ children }: { children: (signOut: () => void) => ReactNode }) {
-    return <CmsClerkProvider><ScopedCmsClient>{children}</ScopedCmsClient></CmsClerkProvider>
+export function CmsGoogleAuth({
+    children, returnTo = '/cms', description = 'Sign in with an authorized Google account to edit content.',
+}: Pick<SessionProps, 'children'> & Partial<GoogleSignInOptions>) {
+    return <CmsClerkProvider><ScopedCmsClient returnTo={returnTo} description={description}>{children}</ScopedCmsClient></CmsClerkProvider>
 }

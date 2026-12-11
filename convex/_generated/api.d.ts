@@ -15,6 +15,7 @@ import type * as compRoadmap from "../compRoadmap.js";
 import type * as content from "../content.js";
 import type * as contentDefaults from "../contentDefaults.js";
 import type * as contentModel from "../contentModel.js";
+import type * as crons from "../crons.js";
 import type * as gameRules from "../gameRules.js";
 import type * as mutations_champions from "../mutations/champions.js";
 import type * as mutations_seed from "../mutations/seed.js";
@@ -32,6 +33,10 @@ import type * as typesafeCritique from "../typesafeCritique.js";
 import type * as typesafeItems from "../typesafeItems.js";
 import type * as typesafeOptimizer from "../typesafeOptimizer.js";
 import type * as typesafeRoles from "../typesafeRoles.js";
+import type * as vnMeta from "../vnMeta.js";
+import type * as vnMetaAggregate from "../vnMetaAggregate.js";
+import type * as vnMetaModel from "../vnMetaModel.js";
+import type * as vnMetaRiot from "../vnMetaRiot.js";
 
 import type {
   ApiFromModules,
@@ -47,6 +52,7 @@ declare const fullApi: ApiFromModules<{
   content: typeof content;
   contentDefaults: typeof contentDefaults;
   contentModel: typeof contentModel;
+  crons: typeof crons;
   gameRules: typeof gameRules;
   "mutations/champions": typeof mutations_champions;
   "mutations/seed": typeof mutations_seed;
@@ -64,6 +70,10 @@ declare const fullApi: ApiFromModules<{
   typesafeItems: typeof typesafeItems;
   typesafeOptimizer: typeof typesafeOptimizer;
   typesafeRoles: typeof typesafeRoles;
+  vnMeta: typeof vnMeta;
+  vnMetaAggregate: typeof vnMetaAggregate;
+  vnMetaModel: typeof vnMetaModel;
+  vnMetaRiot: typeof vnMetaRiot;
 }>;
 
 /**

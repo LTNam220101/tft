@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { PLAYER_REGIONS } from "~/playerRegions";
 
 export const Route = createFileRoute("/stats")({
@@ -23,6 +23,9 @@ function StatsSearch() {
         <main className="mx-auto max-w-3xl px-4 py-8 text-gray-100 sm:py-12">
             <h1 className="text-3xl font-black tracking-tight sm:text-4xl">Player Stats</h1>
             <p className="mt-2 text-sm text-gray-300">Review recent TFT matches, placements, and the champions, traits and items on your final boards.</p>
+            <Link to="/meta/vn" className="mt-3 inline-block rounded text-sm font-semibold text-amber-300 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">
+                Explore VN ranked meta →
+            </Link>
             <form className="mt-6 rounded-2xl border border-white/10 bg-[#16161f] p-4 sm:p-5" onSubmit={event => {
                 event.preventDefault();
                 const parts = riotId.split("#");

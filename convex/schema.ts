@@ -1,7 +1,8 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
-import type { Infer } from 'convex/values'
 import { cmsRole, contentKind, contentValue } from './contentModel'
+import { metaMatch, metaSnapshot, metaVisibility } from './vnMetaModel'
+import type { Infer } from 'convex/values'
 
 // Champion schema based on tftchampions-teamplanner.json
 export const champion = v.object({
@@ -129,6 +130,31 @@ export default defineSchema({
     role: cmsRole,
     updatedBy: v.string(),
   }).index('by_email', ['email']),
+  vnMetaMatches: defineTable({
+    ...metaMatch.fields,
+    visibility: metaVisibility,
+    collectedAt: v.number(),
+  }).index('by_visibility_set_collected', ['visibility', 'setKey', 'collectedAt'])
+    .index('by_game_time', ['gameDateTime']),
+  vnMetaRejected: defineTable({
+    visibility: metaVisibility,
+    setKey: v.string(),
+    id: v.string(),
+    expiresAt: v.number(),
+  }).index('by_visibility_set_id', ['visibility', 'setKey', 'id'])
+    .index('by_expiration', ['expiresAt']),
+  vnMetaSnapshots: defineTable({
+    ...metaSnapshot.fields,
+    visibility: metaVisibility,
+    expiresAt: v.number(),
+  }).index('by_visibility_set_window_cohort', ['visibility', 'setKey', 'window', 'cohort'])
+    .index('by_expiration', ['expiresAt']),
+  vnMetaCollection: defineTable({
+    startedAt: v.number(),
+    leaseUntil: v.number(),
+    nextAttemptAt: v.number(),
+    publishedSlot: v.optional(v.number()),
+  }),
 })
 
 export type Champion = Infer<typeof champion>

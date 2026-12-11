@@ -156,7 +156,7 @@ function indexByKey<T extends CatalogRow>(rows: Array<T>) {
 }
 
 // Equivalent identifiers used by the seeder for component, artifact, and radiant items.
-function itemAlias(id: string, isComponent = true): string | undefined {
+export function itemAlias(id: string, isComponent = true): string | undefined {
     const artifact = /^(?:da_artifact_|tft_item_artifact_|tft(?:4|9)_item_ornn)(.+)$/.exec(id);
     if (artifact) return `artifact:${artifact[1]}`;
     const radiant = /^(?:da_|tft5_item_)(.+)radiant$/.exec(id);
@@ -171,7 +171,7 @@ type CatalogIndex = {
     getItem: (id: string) => CatalogItem | null | undefined;
 };
 
-function createCatalogIndex(catalog: MatchCatalog): CatalogIndex {
+export function createCatalogIndex(catalog: MatchCatalog): CatalogIndex {
     const itemKeys = indexByKey(catalog.items);
     const itemNames = new Map<string, CatalogItem>();
     const itemAliases = new Map<string, CatalogItem | null>();
