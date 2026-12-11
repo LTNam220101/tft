@@ -4,6 +4,8 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { api } from '../../convex/_generated/api'
 import { COLLAB_TRAIT_ID, getChampionSlotCost, getSetLabel } from '../../convex/gameRules'
+import { getCompRoadmapError } from '../../convex/contentModel'
+import { CompRoadmapEditor } from '../CompRoadmapEditor'
 import { CmsRoleSettings } from '../CmsRoleSettings'
 import { CmsGoogleAuth } from '../cmsGoogleAuth'
 import type { FormEvent } from 'react'
@@ -80,7 +82,7 @@ type Dataset = { kind: ContentKind } & (
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; entries: Array<ContentEntry> }
 )
 type EditTarget = { key: string; original?: ContentEntry }
-type Choice = { key: string; name: string; iconPath?: string; slots: number }
+type Choice = { key: string; name: string; iconPath?: string; slots: number; cost?: number }
 
 function Workspace({ setKey, builds }: { setKey: string; builds: Array<ContentEntry> }) {
     const client = useConvex()
@@ -101,7 +103,10 @@ function Workspace({ setKey, builds }: { setKey: string; builds: Array<ContentEn
         const options: Array<Choice> = []
         for (const row of rows) {
             if (!row.key || (kind === 'collab' && 'traits' in row && row.traits?.some(trait => trait.id === COLLAB_TRAIT_ID))) continue
-            options.push({ key: row.key, name: row.name || row.key, iconPath: row.iconPath, slots: kind === 'comp' ? getChampionSlotCost(row) : 1 })
+            options.push({
+                key: row.key, name: row.name || row.key, iconPath: row.iconPath,
+                slots: kind === 'comp' ? getChampionSlotCost(row) : 1, cost: 'cost' in row ? row.cost : undefined,
+            })
         }
         options.sort((a, b) => a.name.localeCompare(b.name) || a.key.localeCompare(b.key))
         const byKey = new Map<string, Choice>()
@@ -201,7 +206,7 @@ function Workspace({ setKey, builds }: { setKey: string; builds: Array<ContentEn
                         )}
                     </section>
                     {target ? (
-                        <RecordEditor key={target.key} target={target} choices={choices} saving={saving}
+                        <RecordEditor key={target.key} setKey={setKey} target={target} choices={choices} saving={saving}
                             save={value => void persist(target.key, value)} cancel={() => { setTarget(null); setFeedback(null) }} />
                     ) : <p className={`${panel} text-sm text-gray-400`}>Select a record to edit.</p>}
                 </div>
@@ -218,10 +223,13 @@ function toDraft(entry?: ContentEntry): ContentValue {
     if (!entry) return { kind: 'comp', title: '', notes: '', keys: [], level: 8, hidden: false }
     const { title, keys, notes, hidden } = entry
     const fields = { title, keys, notes, hidden }
-    return entry.kind === 'comp' ? { ...fields, kind: entry.kind, level: entry.level } : { ...fields, kind: entry.kind }
+    return entry.kind === 'comp'
+        ? { ...fields, kind: entry.kind, level: entry.level, ...(entry.roadmapSource === 'edited' ? { roadmap: entry.roadmap } : {}) }
+        : { ...fields, kind: entry.kind }
 }
 
-function RecordEditor({ target, choices, saving, save, cancel }: {
+function RecordEditor({ setKey, target, choices, saving, save, cancel }: {
+    setKey: string
     target: EditTarget
     choices: ReadonlyMap<string, Choice> | undefined
     saving: boolean
@@ -235,12 +243,22 @@ function RecordEditor({ target, choices, saving, save, cancel }: {
     const noun = isBuild ? 'items' : 'champions'
     const limit = draft.kind === 'comp' ? draft.level : isBuild ? 12 : 6
     const used = draft.kind === 'comp' ? draft.keys.reduce((total, key) => total + (choices?.get(key)?.slots ?? 1), 0) : draft.keys.length
-    const invalid = !choices ? 'Loading picker options…'
+    const boardIssue = !choices ? 'Loading picker options…'
         : draft.keys.some(key => !choices.has(key)) ? 'Remove unavailable selections before saving.'
         : draft.kind === 'collab' && draft.keys.length < 5 ? 'Select at least five guest champions.'
         : draft.kind === 'comp' && !draft.keys.length ? 'Select at least one champion.'
         : used > limit ? 'Remove selections to fit the current limit.'
         : ''
+    const original = target.original
+    const cachedRoadmap = original?.kind === 'comp' && original.roadmapSource === 'generated' &&
+        draft.kind === 'comp' && draft.keys === original.keys && draft.level === original.level ? original.roadmap : undefined
+    const previewArgs = draft.kind === 'comp' && !boardIssue && !draft.roadmap && !cachedRoadmap
+        ? { setKey, keys: draft.keys, level: draft.level }
+        : 'skip'
+    const preview = useQuery(api.content.previewCompRoadmap, previewArgs)
+    const invalid = boardIssue || (draft.kind === 'comp' && draft.roadmap
+        ? getCompRoadmapError(draft.roadmap, draft.keys, key => choices?.get(key)?.slots)
+        : undefined)
     const term = pickerSearch.trim().toLowerCase()
     const { options, matchCount } = useMemo(() => {
         const matchingOptions: Array<Choice> = []
@@ -347,6 +365,14 @@ function RecordEditor({ target, choices, saving, save, cancel }: {
                         </>
                     ) : <p className="text-sm text-gray-400">No matching {noun} to add.</p>)}
                 </section>
+                {draft.kind === 'comp' && <CompRoadmapEditor roadmap={draft.roadmap} generated={cachedRoadmap ?? preview}
+                    generating={previewArgs !== 'skip' && preview === undefined} choices={choices} finalKeys={draft.keys}
+                    styles={{ input, button: secondaryButton }} onChange={roadmap => {
+                        const comp = { ...draft }
+                        if (roadmap) comp.roadmap = roadmap
+                        else delete comp.roadmap
+                        setDraft(comp)
+                    }} />}
                 {invalid && <p className="text-sm text-gray-400" role="status">{invalid}</p>}
                 <div className="flex flex-wrap gap-2">
                     <button type="submit" className={primaryButton} disabled={!!invalid || !draft.title.trim()}>{saving ? 'Updating…' : 'Save'}</button>

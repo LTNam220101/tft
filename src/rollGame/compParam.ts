@@ -1,8 +1,8 @@
 import type { CompTarget, Star } from "./engine";
 
 /**
- * `/roll?comp=` format shared by the builder's "Roll this comp" link: `KEY.STAR,KEY.STAR`
- * (champion keys never contain dots or commas).
+ * Shared `/roll?comp=` and `/roll-odds?comp=` format: `KEY.STAR,KEY.STAR`.
+ * Champion keys never contain dots or commas.
  */
 export function encodeComp(targets: ReadonlyArray<CompTarget>): string {
     return targets.map((t) => `${t.key}.${t.star}`).join(",");

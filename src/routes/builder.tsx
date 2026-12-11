@@ -1156,6 +1156,9 @@ function BuilderComponent() {
                                     >
                                         Roll this comp →
                                     </Link>
+                                    <Link to="/roll-odds" search={{ comp: rollComp || undefined }} className="text-xs font-bold text-amber-400 transition-colors hover:text-amber-300">
+                                        {rollComp ? "Calculate comp roll odds →" : "Roll Odds Calculator →"}
+                                    </Link>
                                     <button
                                         onClick={() => { setSlots(Array(28).fill(null)); setSelectedKey(null); setChampItems({}); setChampStars({}); }}
                                         className="text-xs text-gray-600 hover:text-red-400 transition-colors"

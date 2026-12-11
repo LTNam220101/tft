@@ -11,6 +11,7 @@
 import type * as activeSet from "../activeSet.js";
 import type * as cmsAccess from "../cmsAccess.js";
 import type * as collabPresets from "../collabPresets.js";
+import type * as compRoadmap from "../compRoadmap.js";
 import type * as content from "../content.js";
 import type * as contentDefaults from "../contentDefaults.js";
 import type * as contentModel from "../contentModel.js";
@@ -41,6 +42,7 @@ declare const fullApi: ApiFromModules<{
   activeSet: typeof activeSet;
   cmsAccess: typeof cmsAccess;
   collabPresets: typeof collabPresets;
+  compRoadmap: typeof compRoadmap;
   content: typeof content;
   contentDefaults: typeof contentDefaults;
   contentModel: typeof contentModel;

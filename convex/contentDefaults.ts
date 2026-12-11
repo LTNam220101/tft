@@ -2,7 +2,7 @@ import { COLLAB_GROUPS } from './collabPresets'
 import { COLLAB_TRAIT_ID, getChampionSlotCost, getChampionTraitAmount } from './gameRules'
 import { getChampionRole } from './optimizerRoles'
 import { SET19_BUILD_ITEMS } from './set19BuildSamples'
-import type { ContentEntry, ContentKind } from './contentModel'
+import type { ContentKind, ContentRecord } from './contentModel'
 import type { Doc } from './_generated/dataModel'
 
 const ROLE_ITEMS: Record<string, Array<string>> = {
@@ -13,7 +13,7 @@ const ROLE_ITEMS: Record<string, Array<string>> = {
     caster: ["spear of shojin", "jeweled gauntlet", "rabadon's deathcap", "archangel's staff"],
 }
 
-export function generateContent(kind: ContentKind, setKey: string, champions: Array<Doc<'champions'>>, items: Array<Doc<'items'>>, traits: Array<Doc<'traits'>>): Array<ContentEntry> {
+export function generateContent(kind: ContentKind, setKey: string, champions: Array<Doc<'champions'>>, items: Array<Doc<'items'>>, traits: Array<Doc<'traits'>>): Array<ContentRecord> {
     if (kind === 'collab') {
         if (setKey !== 'TFTSet19') return []
         const byName = new Map(champions.filter(champ => !champ.traits?.some(trait => trait.id === COLLAB_TRAIT_ID)).map(champ => [champ.name, champ.key]))
@@ -46,7 +46,7 @@ export function generateContent(kind: ContentKind, setKey: string, champions: Ar
         const minimum = trait.effects?.[0]?.min_units
         if (trait.key && !trait.unique && typeof minimum === 'number' && minimum >= 2) minimums.set(trait.key, minimum)
     }
-    const result: Array<ContentEntry> = []
+    const result: Array<ContentRecord> = []
     const level = 8
     for (const trait of traits) {
         if (!trait.key || !trait.name || !minimums.has(trait.key)) continue

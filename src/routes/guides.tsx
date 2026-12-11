@@ -4,6 +4,7 @@ import { useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { getSetLabel } from '../../convex/gameRules'
 import { SET19_BUILD_SOURCE } from '../../convex/set19BuildSamples'
+import { CompRoadmapStages } from '../CompRoadmapStages'
 import { GuideBoardSummary } from '../GuideBoardSummary'
 import { GuideItemPicker } from '../GuideItemPicker'
 import type { KeyboardEvent } from 'react'
@@ -178,7 +179,7 @@ function GuideResults({ tab, guides, champions, items, traits, sourcedBuilds, it
             {tab.id !== 'comps' && sourcedBuilds && <p className="mt-2 text-xs text-gray-300">Set 19 sample builds: <a href={SET19_BUILD_SOURCE} target="_blank" rel="noreferrer" className="text-amber-200 underline">CoachingTFT</a>. Editorial recommendations, not match statistics.</p>}
             {tab.id === 'comps' && <p className="mt-2 text-xs text-gray-300">Board power is an estimate from 1★ units, trait breakpoints and role balance. It excludes items and match-specific effects.</p>}
             <p role="status" className="my-3 text-sm text-gray-300">{message}</p>
-            {results.length > 0 && <ul className="grid gap-2 lg:grid-cols-2">
+            {results.length > 0 && <ul className="grid items-start gap-2 lg:grid-cols-2">
                 {results.map(({ guide, priority }) => <GuideCard key={guide.key} guide={guide} champions={champions} items={items} traits={traits} sourcedBuilds={sourcedBuilds}
                     selectedItem={selected} priority={priority} />)}
             </ul>}
@@ -195,8 +196,10 @@ function GuideCard({ guide, champions, items, traits, sourcedBuilds, selectedIte
     selectedItem: string
     priority?: number
 }) {
+    const [roadmapOpen, setRoadmapOpen] = useState(false)
     const comp = guide.kind === 'comp'
     const subject = comp ? undefined : champions.get(guide.key)
+    const rollComp = comp ? encodeComp(guide.keys.map(key => ({ key, star: 2 }))) : undefined
     return (
         <li className="flex min-w-0 flex-col gap-2 rounded-xl border border-white/10 bg-[#16161f] p-3">
             <div className="flex min-w-0 items-center gap-2.5">
@@ -225,11 +228,26 @@ function GuideCard({ guide, champions, items, traits, sourcedBuilds, selectedIte
                 })}
             </ul> : <p className="text-xs text-gray-300">No items listed.</p>}
             {comp && <GuideBoardSummary championKeys={guide.keys} champions={champions} traits={traits} level={guide.level} />}
+            {comp && <details className="rounded-md border border-white/10" onToggle={event => setRoadmapOpen(event.currentTarget.open)}>
+                <summary className="cursor-pointer rounded-md px-2.5 py-2 text-xs font-bold text-gray-100 focus-visible:outline-2 focus-visible:outline-amber-300">
+                    Stage 2–4 roadmap <span className="ml-1 font-normal text-gray-300">· {guide.roadmapSource === 'edited' ? 'Curated' : 'Generated starting point'}</span>
+                </summary>
+                {roadmapOpen && <div className="space-y-2 px-2.5 pb-2.5">
+                    {guide.roadmapSource === 'generated' && <p className="text-xs text-gray-300">Example boards, not a fixed plan. Play your upgrades and adjust for your shops and economy.</p>}
+                    <CompRoadmapStages roadmap={guide.roadmap} champions={champions} />
+                </div>}
+            </details>}
             {guide.notes && <p className="text-sm whitespace-pre-wrap text-gray-300 wrap-break-word">{guide.notes}</p>}
-            {comp && <Link to="/roll" search={{ comp: encodeComp(guide.keys.map(key => ({ key, star: 2 }))) }}
-                className="mt-auto self-start rounded-md bg-amber-400 px-2.5 py-1.5 text-xs font-bold text-gray-950 hover:bg-amber-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">
-                Roll this comp<span className="sr-only">: {guide.title}</span>
-            </Link>}
+            {comp && <div className="mt-auto flex flex-wrap gap-2">
+                <Link to="/roll" search={{ comp: rollComp }}
+                    className="rounded-md bg-amber-400 px-2.5 py-1.5 text-xs font-bold text-gray-950 hover:bg-amber-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">
+                    Roll this comp<span className="sr-only">: {guide.title}</span>
+                </Link>
+                <Link to="/roll-odds" search={{ comp: rollComp }}
+                    className="rounded-md border border-amber-400/40 px-2.5 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-400/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">
+                    Calculate roll odds<span className="sr-only">: {guide.title}</span>
+                </Link>
+            </div>}
         </li>
     )
 }

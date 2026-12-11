@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { getChampionTraitAmount } from "../../convex/gameRules";
@@ -28,7 +28,7 @@ import {
     sell,
     sellValue,
 } from "~/rollGame/engine";
-import { decodeComp } from "~/rollGame/compParam";
+import { decodeComp, encodeComp } from "~/rollGame/compParam";
 import { COST_COLOR, STAR_COLOR } from "~/arena/theme";
 
 const TITLE = "TFT Comp Roll Simulator — T-Flex-T";
@@ -392,6 +392,13 @@ function SetupModal({
                         </span>
                     )}
                 </div>
+                <Link
+                    to="/roll-odds"
+                    search={{ comp: targets.length ? encodeComp(targets) : undefined }}
+                    className="mt-3 inline-block text-sm font-semibold text-amber-300 hover:text-amber-200"
+                >
+                    {targets.length ? "Calculate odds for these targets →" : "Roll Odds Calculator →"}
+                </Link>
 
                 <button
                     disabled={targets.length === 0 || impossible.length > 0}
@@ -853,6 +860,9 @@ function RollArena({ setKey }: { setKey: string }) {
                             Setup
                         </button>
                     </div>
+                    <Link to="/roll-odds" search={{ comp: encodeComp(game.config.targets) }} className="mt-2 block text-center text-xs font-semibold text-amber-300 hover:text-amber-200">
+                        Roll Odds Calculator →
+                    </Link>
                 </div>
             )}
 
