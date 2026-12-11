@@ -1,21 +1,20 @@
-import { createFileRoute } from '@tanstack/react-router'
 import { AuthenticateWithRedirectCallback } from '@clerk/clerk-react'
-import { useAppAuth } from '~/auth'
+import { createFileRoute } from '@tanstack/react-router'
+import { CmsClerkProvider } from '../cmsGoogleAuth'
 
 export const Route = createFileRoute('/sso-callback')({
-  component: SsoCallbackPage,
+    validateSearch: (search: Record<string, unknown>) => ({ destination: search.destination === 'vn-meta' ? 'vn-meta' as const : undefined }),
+    head: () => ({ meta: [{ title: 'Signing in | T-Flex-T' }, { name: 'robots', content: 'noindex' }] }),
+    component: CallbackPage,
 })
 
-function SsoCallbackPage() {
-  const { isClerkConfigured } = useAppAuth()
-
-  return (
-    <div className="min-h-[70vh] flex flex-col items-center justify-center p-6 text-center">
-      <div className="w-8 h-8 border-2 border-amber-400 border-t-transparent rounded-full animate-spin mb-4" />
-      <p className="text-sm text-gray-300 font-semibold">
-        Đang hoàn tất đăng nhập Google...
-      </p>
-      {isClerkConfigured && <AuthenticateWithRedirectCallback />}
-    </div>
-  )
+function CallbackPage() {
+    const { destination } = Route.useSearch()
+    const returnTo = destination === 'vn-meta' ? '/meta/vn' : '/cms'
+    return <main className="mx-auto max-w-6xl px-4 py-8 text-gray-100">
+        <CmsClerkProvider>
+            <p role="status" className="text-sm text-gray-300">Finishing Google Sign-In…</p>
+            <AuthenticateWithRedirectCallback signInForceRedirectUrl={returnTo} signUpForceRedirectUrl={returnTo} />
+        </CmsClerkProvider>
+    </main>
 }

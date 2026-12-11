@@ -1,7 +1,6 @@
 import { v } from 'convex/values'
 import { action } from './_generated/server'
-import { internal } from './_generated/api'
-import { ACTIVE_SET_KEY } from './gameConfig'
+import { loadActiveSetData } from './activeSet'
 import {
   callJevSystemOne,
   type ChoiceAnswer,
@@ -44,15 +43,7 @@ export const critiqueTeamComposition = action({
       }
     }
 
-    const champions: any[] = await ctx.runQuery(
-      internal.queries.getChampions,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
-    const items: any[] = await ctx.runQuery(internal.queries.getItemsInternal, {
-      setKey: ACTIVE_SET_KEY,
-    })
+    const { champions, items } = await loadActiveSetData(ctx, ['champions', 'items'])
 
     const champByKey = new Map(
       champions.map((c) => [(c.key ?? '').toLowerCase(), c]),

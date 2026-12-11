@@ -1,7 +1,6 @@
 import { v } from 'convex/values'
 import { action } from './_generated/server'
-import { api, internal } from './_generated/api'
-import { ACTIVE_SET_KEY } from './gameConfig'
+import { loadActiveSetData } from './activeSet'
 import { callJevSystemOne, type ChoiceAnswer } from './typesafe'
 
 export interface ParsedOptimizerIntent {
@@ -17,30 +16,13 @@ export interface ParsedOptimizerIntent {
 export const parseOptimizerPrompt = action({
   args: {
     prompt: v.string(),
-    anonId: v.optional(v.string()),
-    clerkId: v.optional(v.string()),
   },
-  handler: async (ctx, { prompt, anonId, clerkId }): Promise<ParsedOptimizerIntent> => {
-    const quota = await ctx.runQuery(internal.users.checkGuestQuotaInternal, {
-      anonId,
-      clerkId,
-    })
-    if (!quota.allowed) {
-      throw new Error('FREE_LIMIT_EXCEEDED')
-    }
-
-    const allChampions: any[] = await ctx.runQuery(
-      internal.queries.getChampions,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
-    const traits: any[] = await ctx.runQuery(api.queries.getTraits, {
-      setKey: ACTIVE_SET_KEY,
-    })
-    const items: any[] = await ctx.runQuery(internal.queries.getItemsInternal, {
-      setKey: ACTIVE_SET_KEY,
-    })
+  handler: async (ctx, { prompt }): Promise<ParsedOptimizerIntent> => {
+    const {
+      champions: allChampions,
+      traits,
+      items,
+    } = await loadActiveSetData(ctx, ['champions', 'traits', 'items'])
 
     const emblems = items.filter((i: any) => i.isEmblem)
     const normalizedPrompt = prompt.toLowerCase()
@@ -56,7 +38,7 @@ export const parseOptimizerPrompt = action({
       const eTrait = traits.find((t: any) => t.name?.toLowerCase() === eName)
       return (
         normalizedPrompt.includes(eName) ||
-        (eTrait && normalizedPrompt.includes(eTrait.name.toLowerCase()))
+        (eTrait?.name && normalizedPrompt.includes(eTrait.name.toLowerCase()))
       )
     })
 

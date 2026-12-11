@@ -8,7 +8,15 @@
  * @module
  */
 
-import type * as gameConfig from "../gameConfig.js";
+import type * as activeSet from "../activeSet.js";
+import type * as cmsAccess from "../cmsAccess.js";
+import type * as collabPresets from "../collabPresets.js";
+import type * as compRoadmap from "../compRoadmap.js";
+import type * as content from "../content.js";
+import type * as contentDefaults from "../contentDefaults.js";
+import type * as contentModel from "../contentModel.js";
+import type * as crons from "../crons.js";
+import type * as gameRules from "../gameRules.js";
 import type * as mutations_champions from "../mutations/champions.js";
 import type * as mutations_seed from "../mutations/seed.js";
 import type * as optimizer from "../optimizer.js";
@@ -17,12 +25,18 @@ import type * as optimizerRoles from "../optimizerRoles.js";
 import type * as optimizerSetBonuses from "../optimizerSetBonuses.js";
 import type * as queries from "../queries.js";
 import type * as riot from "../riot.js";
+import type * as riotPlayer from "../riotPlayer.js";
+import type * as set19BuildSamples from "../set19BuildSamples.js";
+import type * as sets from "../sets.js";
 import type * as typesafe from "../typesafe.js";
 import type * as typesafeCritique from "../typesafeCritique.js";
 import type * as typesafeItems from "../typesafeItems.js";
 import type * as typesafeOptimizer from "../typesafeOptimizer.js";
 import type * as typesafeRoles from "../typesafeRoles.js";
-import type * as users from "../users.js";
+import type * as vnMeta from "../vnMeta.js";
+import type * as vnMetaAggregate from "../vnMetaAggregate.js";
+import type * as vnMetaModel from "../vnMetaModel.js";
+import type * as vnMetaRiot from "../vnMetaRiot.js";
 
 import type {
   ApiFromModules,
@@ -31,7 +45,15 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  gameConfig: typeof gameConfig;
+  activeSet: typeof activeSet;
+  cmsAccess: typeof cmsAccess;
+  collabPresets: typeof collabPresets;
+  compRoadmap: typeof compRoadmap;
+  content: typeof content;
+  contentDefaults: typeof contentDefaults;
+  contentModel: typeof contentModel;
+  crons: typeof crons;
+  gameRules: typeof gameRules;
   "mutations/champions": typeof mutations_champions;
   "mutations/seed": typeof mutations_seed;
   optimizer: typeof optimizer;
@@ -40,12 +62,18 @@ declare const fullApi: ApiFromModules<{
   optimizerSetBonuses: typeof optimizerSetBonuses;
   queries: typeof queries;
   riot: typeof riot;
+  riotPlayer: typeof riotPlayer;
+  set19BuildSamples: typeof set19BuildSamples;
+  sets: typeof sets;
   typesafe: typeof typesafe;
   typesafeCritique: typeof typesafeCritique;
   typesafeItems: typeof typesafeItems;
   typesafeOptimizer: typeof typesafeOptimizer;
   typesafeRoles: typeof typesafeRoles;
-  users: typeof users;
+  vnMeta: typeof vnMeta;
+  vnMetaAggregate: typeof vnMetaAggregate;
+  vnMetaModel: typeof vnMetaModel;
+  vnMetaRiot: typeof vnMetaRiot;
 }>;
 
 /**

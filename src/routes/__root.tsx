@@ -10,26 +10,14 @@ import type { QueryClient } from '@tanstack/react-query'
 import appCss from '~/styles/app.css?url'
 import hextechOverlayCss from '~/hextechOverlay/hextechOverlay.css?url'
 import { SpeedInsights } from '@vercel/speed-insights/react';
-import { HeaderAuthControls } from '~/auth';
 import {
   HeaderHextechButton,
   HextechOverlayProvider,
 } from '~/hextechOverlay/HextechOverlaySystem';
 
-// const PLATFORMS = [
-//   { value: "vn2", label: "VN" },
-//   { value: "na1", label: "NA" },
-//   { value: "euw1", label: "EUW" },
-//   { value: "kr", label: "KR" },
-//   { value: "sg2", label: "SG" },
-//   { value: "jp1", label: "JP" },
-//   { value: "br1", label: "BR" },
-//   { value: "eun1", label: "EUNE" },
-// ] as const;
-
 const SITE_URL = 'https://tflext.gnoulman.com'
 const SITE_NAME = 'T-Flex-T'
-const DEFAULT_DESCRIPTION = 'TFT team composition optimizer and builder for TFT Set 17 — find the best trait synergies, build your own comp, and analyze your match history.'
+const DEFAULT_DESCRIPTION = 'TFT team composition optimizer and builder — find trait synergies, build your own comp, and analyze your match history.'
 const DEFAULT_OG_IMAGE = `${SITE_URL}/og-image.png`
 
 export const Route = createRootRouteWithContext<{
@@ -122,26 +110,13 @@ function RootComponent() {
 }
 
 function NavHeader() {
-  // const [searchInput, setSearchInput] = React.useState("");
-  // const [platform, setPlatform] = React.useState("vn2");
-
-  // const handleSearch = (e: React.FormEvent) => {
-  //   e.preventDefault();
-  //   const hashIdx = searchInput.indexOf("#");
-  //   if (hashIdx < 1) return;
-  //   const name = searchInput.slice(0, hashIdx).trim();
-  //   const tag = searchInput.slice(hashIdx + 1).trim();
-  //   if (!name || !tag) return;
-  //   window.location.href = `/player/${encodeURIComponent(name)}/${encodeURIComponent(tag)}?platform=${encodeURIComponent(platform)}`;
-  // };
-
   return (
     <header className="sticky top-0 z-50 border-b border-white/5 bg-[#07070c]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-6xl items-center gap-4 px-4 py-3">
+      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 lg:flex-nowrap">
         <Link to="/" className="text-xl font-black tracking-tight text-amber-400 shrink-0">
           T-Flex-T
         </Link>
-        <nav className="flex items-center gap-1 ml-4">
+        <nav className="order-last flex basis-full flex-wrap items-center lg:order-none lg:ml-4 lg:basis-auto lg:flex-nowrap lg:gap-1">
           <Link
             to="/"
             className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
@@ -155,10 +130,34 @@ function NavHeader() {
             Builder
           </Link>
           <Link
+            to="/items"
+            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
+          >
+            Items
+          </Link>
+          <Link
+            to="/guides"
+            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
+          >
+            Guides
+          </Link>
+          <Link
             to="/roll"
             className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
           >
             Roll
+          </Link>
+          <Link
+            to="/roll-odds"
+            className="whitespace-nowrap px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
+          >
+            Roll Odds
+          </Link>
+          <Link
+            to="/stats"
+            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
+          >
+            Stats
           </Link>
           <Link
             to="/arcade"
@@ -169,7 +168,6 @@ function NavHeader() {
         </nav>
         <div className="ml-auto flex items-center gap-3">
           <HeaderHextechButton />
-          <HeaderAuthControls />
         </div>
       </div>
     </header>

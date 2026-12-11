@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ACTIVE_SET_KEY } from "../../convex/gameConfig";
 import type { ArenaScene, SceneUnit, UnitAnchor } from "./scene";
 import type { GameEvent, Star } from "~/rollGame/engine";
 import { getImageUrl } from "~/utils";
@@ -15,10 +14,12 @@ export type BoardDropHint = { idx: number; kind: "champion" | "item" } | null;
  * champions already on the board are dragged inside the 3D scene.
  */
 export function BuilderBoard3D({
-    slots, champByKey, champStars, champItems, itemsByKey, selectedKey, dropHint,
+    slots, setKey, champByKey, champStars, champItems, itemsByKey, selectedKey, dropHint,
     onHexClick, onBackgroundClick, onMove, onHexDragOver, onHexDrop, onDragLeaveBoard, onItemRemove, onItemDragStart,
 }: {
     slots: Array<string | null>;
+    /** Folder under /models for the active set; null until it is known (portrait tokens are shown meanwhile). */
+    setKey: string | null;
     champByKey: Map<string, any>;
     champStars: Record<string, Star>;
     champItems: Record<string, Array<string>>;
@@ -103,7 +104,7 @@ export function BuilderBoard3D({
                 star: champStars[key] ?? 1,
                 cost: champ.cost ?? 1,
                 iconUrl: getImageUrl(champ.iconPath),
-                modelUrl: `/models/${ACTIVE_SET_KEY}/${key}.glb`,
+                modelUrl: setKey ? `/models/${setKey}/${key}.glb` : null,
                 slot: { area: "board", index: idx },
             });
         });
@@ -112,7 +113,7 @@ export function BuilderBoard3D({
             .map((u) => ({ type: "spawn", unitId: u.id }));
         placedIds.current = new Set(units.map((u) => u.id));
         scene.sync(units, events);
-    }, [sceneReady, slots, champStars, champByKey, idByKey]);
+    }, [sceneReady, setKey, slots, champStars, champByKey, idByKey]);
 
     useEffect(() => {
         sceneRef.current?.setSelected(selectedKey ? idByKey.get(selectedKey) ?? null : null);

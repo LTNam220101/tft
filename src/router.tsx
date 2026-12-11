@@ -2,8 +2,8 @@ import { createRouter } from '@tanstack/react-router'
 import { QueryClient } from '@tanstack/react-query'
 import { routerWithQueryClient } from '@tanstack/react-router-with-query'
 import { ConvexQueryClient } from '@convex-dev/react-query'
+import { ConvexProvider } from 'convex/react'
 import { routeTree } from './routeTree.gen'
-import { AppAuthProvider } from './auth'
 
 export function getRouter() {
   const CONVEX_URL = (import.meta as any).env.VITE_CONVEX_URL!
@@ -35,9 +35,9 @@ export function getRouter() {
       ),
       defaultNotFoundComponent: () => <p>not found</p>,
       Wrap: ({ children }) => (
-        <AppAuthProvider convexClient={convexQueryClient.convexClient}>
+        <ConvexProvider client={convexQueryClient.convexClient}>
           {children}
-        </AppAuthProvider>
+        </ConvexProvider>
       ),
     }),
     queryClient,

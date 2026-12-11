@@ -1,10 +1,7 @@
-// When you set CLERK_JWT_ISSUER_DOMAIN in your Convex Dashboard environment variables,
-// uncomment the provider entry below to enable server-side Clerk JWT verification.
+import type { AuthConfig } from 'convex/server'
+
+const issuer = process.env.CLERK_JWT_ISSUER_DOMAIN?.trim().replace(/\/+$/, '')
+
 export default {
-  providers: [
-    {
-      domain: process.env.CLERK_JWT_ISSUER_DOMAIN,
-      applicationID: 'convex',
-    },
-  ],
-}
+    providers: issuer ? [{ domain: issuer, applicationID: 'convex' }] : [],
+} satisfies AuthConfig

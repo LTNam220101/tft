@@ -1,19 +1,19 @@
 import { useState, useMemo } from 'react'
 import { useQuery } from 'convex/react'
 import { api } from '../convex/_generated/api'
-import { ACTIVE_SET_KEY } from '../convex/gameConfig'
 import { getImageUrl } from '~/utils'
 
 interface AugmentsModalProps {
+  setLabel: string
   isOpen: boolean
   onClose: () => void
 }
 
-export function AugmentsModal({ isOpen, onClose }: AugmentsModalProps) {
+export function AugmentsModal({ isOpen, onClose, setLabel }: AugmentsModalProps) {
   const [selectedTier, setSelectedTier] = useState<number | null>(null)
   const [search, setSearch] = useState('')
 
-  const allAugments = useQuery(api.queries.getAugments, { setKey: ACTIVE_SET_KEY }) ?? []
+  const allAugments = useQuery(api.queries.getAugments, {}) ?? []
 
   const filteredAugments = useMemo(() => {
     let list = allAugments
@@ -49,7 +49,7 @@ export function AugmentsModal({ isOpen, onClose }: AugmentsModalProps) {
             <span className="text-xl">✨</span>
             <div>
               <h2 className="text-base font-bold text-gray-100 flex items-center gap-2">
-                <span>Set 18 Augments</span>
+                <span>{setLabel} Augments</span>
                 <span className="text-xs px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-400 border border-amber-500/20 font-mono">
                   {allAugments.length} Total
                 </span>
@@ -181,12 +181,14 @@ export function AugmentsModal({ isOpen, onClose }: AugmentsModalProps) {
                       <div
                         className={`w-12 h-12 rounded-lg overflow-hidden border bg-black/40 ${tierStyles.iconBorder}`}
                       >
-                        <img
-                          src={getImageUrl(aug.iconPath)}
-                          alt={aug.name}
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
+                        {aug.iconPath && (
+                          <img
+                            src={getImageUrl(aug.iconPath)}
+                            alt={aug.name}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        )}
                       </div>
                     </div>
 

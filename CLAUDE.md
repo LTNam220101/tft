@@ -19,7 +19,7 @@ npm start            # Run production server from .output/server/index.mjs
 
 **Frontend:** React 19 + TanStack Router (file-based, auto-generated route tree at `src/routeTree.gen.ts`) + TanStack React Query v5. Styles use Tailwind CSS 4. Path alias `~/` maps to `./src/`.
 
-**Backend:** [Convex](https://convex.dev) — serverless database + functions. All backend logic lives in `convex/`. `ACTIVE_SET_KEY` in `convex/gameConfig.ts` controls which TFT set the UI uses (currently `"TFTSet17"`).
+**Backend:** [Convex](https://convex.dev) — serverless database + functions. All backend logic lives in `convex/`. The `sets` table says which TFT set the app reads: exactly one row has `status: 'active'` (`convex/sets.ts`, `convex/activeSet.ts`). Queries default to it; actions get its rows from `loadActiveSetData`.
 
 **Server runtime:** Nitro SSR, deployed to Vercel (`vercel` Nitro preset, selected automatically when `process.env.VERCEL` is set — see `vite.config.ts`).
 
@@ -45,15 +45,18 @@ Queries and mutations are transactions. Avoid splitting logic into multiple `ctx
 
 ## Database Schema
 
-Three tables, all indexed by `['setKey', 'key']`:
+Rows of `champions`, `traits` and `items` are indexed by `['setKey', 'key']`; `augments` also by `['setKey', 'tier']`:
 
 | Table | Key shape | Notable fields |
 |-------|-----------|---------------|
 | `champions` | `tft17_ahri` | `cost`, `traits[]`, `iconPath`, `isLocked` |
 | `traits` | `TFTSet17_Arcana` | `effects[]`, `innateConstants`, `unique`, `isRegion` |
 | `items` | `TFT17_Item_Emblem_*` | `nameId` maps emblem → trait name |
+| `sets` | `TFTSet18` (indexed by `setKey` and `status`) | `name`, `patch`, `status` (`active`/`archived`), `dataLevel` (`full`/`partial`), `source`, `seededAt` |
 
-All fields are `v.optional(...)` to support multi-set data in the same tables. Do not change this to required without a migration plan.
+All game-data fields are `v.optional(...)` to support multi-set data in the same tables. Do not change this to required without a migration plan. `sets` is new, so its `setKey`, `status` and `dataLevel` are required.
+
+Seeding (`mutations/seed:insertAll`) replaces one set's rows by `(setKey, key)` and deletes that set's rows missing from the new payload (a table with no incoming rows is left alone). Hand edits survive a reseed unless the new payload carries a value: champion `isLocked`, trait `unique`/`isRegion`; `detailedRole` is always kept.
 
 ## Key Files
 
@@ -81,4 +84,4 @@ Push to `master` triggers `.github/workflows/deploy-master.yml`, which deploys C
 
 The frontend is deployed separately by Vercel's Git Integration (connected directly to this repo in the Vercel dashboard) — it builds and deploys on every push to `master` independently of the GitHub Actions workflow. `VITE_CONVEX_URL` and `VITE_CDRAGON_PATCH` are configured as environment variables in the Vercel project settings, not baked in via CI.
 
-To switch to a new TFT set: update `ACTIVE_SET_KEY` in `convex/gameConfig.ts`, run seed, and redeploy.
+To switch to a new TFT set: seed it, then `npx convex run sets:setActive '{"setKey":"TFTSetNN"}'` (the old set is archived, not deleted; no redeploy). A deployment that predates the `sets` table needs `npx convex run sets:backfill '{"activeSetKey":"TFTSetNN"}'` once, or every default query throws "No active set". Actions must read set rows through `loadActiveSetData` (it carries an explicit return type that avoids a TypeScript circularity through `internal`).

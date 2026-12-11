@@ -1,5 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
+import { cmsRole, contentKind, contentValue } from './contentModel'
+import { metaMatch, metaSnapshot, metaVisibility } from './vnMetaModel'
 import type { Infer } from 'convex/values'
 
 // Champion schema based on tftchampions-teamplanner.json
@@ -17,6 +19,10 @@ export const champion = v.object({
   iconPath: v.optional(v.string()),
   path: v.optional(v.string()), // e.g. Characters/DA_18_Ahri
   isLocked: v.optional(v.boolean()),
+  unlock: v.optional(v.object({
+    level: v.optional(v.number()),
+    conditions: v.array(v.string()),
+  })),
   detailedRole: v.optional(v.string()),
   /** Base stats at 1-star, plus computed multi-star scalings */
   stats: v.optional(v.object({
@@ -91,20 +97,17 @@ export const augment = v.object({
   effects: v.optional(v.record(v.string(), v.number())),
 })
 
-export const user = v.object({
-  clerkId: v.optional(v.string()),
-  tokenIdentifier: v.optional(v.string()),
-  email: v.optional(v.string()),
-  name: v.optional(v.string()),
-  imageUrl: v.optional(v.string()),
-  optimizerUsageCount: v.optional(v.number()),
-  lastSeenAt: v.optional(v.number()),
-})
-
-export const guestUsage = v.object({
-  anonId: v.optional(v.string()),
-  usageCount: v.optional(v.number()),
-  updatedAt: v.optional(v.number()),
+// One row per seeded set. Exactly one row has status 'active': that is the set the app reads (see convex/sets.ts).
+// New table, so the discriminators are required; descriptive fields stay optional like the rest of the schema.
+export const gameSet = v.object({
+  setKey: v.string(), // TFTSet19 — our id for the set; also the folder name under public/models
+  name: v.optional(v.string()), // Prismatic Tour
+  patch: v.optional(v.string()), // patch/build the snapshot was seeded from
+  status: v.union(v.literal('active'), v.literal('archived')),
+  /** 'partial' = incomplete data or game rules; not ready to make active. */
+  dataLevel: v.union(v.literal('full'), v.literal('partial')),
+  source: v.optional(v.string()), // where the rows came from, e.g. "Community Dragon pbe"
+  seededAt: v.optional(v.number()),
 })
 
 export default defineSchema({
@@ -114,16 +117,49 @@ export default defineSchema({
   augments: defineTable(augment)
     .index('by_setKey_and_key', ['setKey', 'key'])
     .index('by_setKey_and_tier', ['setKey', 'tier']),
-  users: defineTable(user)
-    .index('by_clerkId', ['clerkId'])
-    .index('by_tokenIdentifier', ['tokenIdentifier']),
-  guestUsage: defineTable(guestUsage).index('by_anonId', ['anonId']),
+  sets: defineTable(gameSet).index('by_setKey', ['setKey']).index('by_status', ['status']),
+  contentOverrides: defineTable({
+    setKey: v.string(),
+    kind: contentKind,
+    key: v.string(),
+    value: contentValue,
+    updatedAt: v.number(),
+  }).index('by_set_kind_key', ['setKey', 'kind', 'key']),
+  cmsRoles: defineTable({
+    email: v.string(),
+    role: cmsRole,
+    updatedBy: v.string(),
+  }).index('by_email', ['email']),
+  vnMetaMatches: defineTable({
+    ...metaMatch.fields,
+    visibility: metaVisibility,
+    collectedAt: v.number(),
+  }).index('by_visibility_set_collected', ['visibility', 'setKey', 'collectedAt'])
+    .index('by_game_time', ['gameDateTime']),
+  vnMetaRejected: defineTable({
+    visibility: metaVisibility,
+    setKey: v.string(),
+    id: v.string(),
+    expiresAt: v.number(),
+  }).index('by_visibility_set_id', ['visibility', 'setKey', 'id'])
+    .index('by_expiration', ['expiresAt']),
+  vnMetaSnapshots: defineTable({
+    ...metaSnapshot.fields,
+    visibility: metaVisibility,
+    expiresAt: v.number(),
+  }).index('by_visibility_set_window_cohort', ['visibility', 'setKey', 'window', 'cohort'])
+    .index('by_expiration', ['expiresAt']),
+  vnMetaCollection: defineTable({
+    startedAt: v.number(),
+    leaseUntil: v.number(),
+    nextAttemptAt: v.number(),
+    publishedSlot: v.optional(v.number()),
+  }),
 })
 
 export type Champion = Infer<typeof champion>
 export type Trait = Infer<typeof trait>
 export type Item = Infer<typeof item>
 export type Augment = Infer<typeof augment>
-export type User = Infer<typeof user>
-export type GuestUsage = Infer<typeof guestUsage>
+export type GameSet = Infer<typeof gameSet>
 

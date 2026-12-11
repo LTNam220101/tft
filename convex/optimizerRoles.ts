@@ -684,48 +684,6 @@ export function profileChampionKit(champ: {
   }
 }
 
-/** Returns true if champion is Elder Dragon (takes 2 team slots). */
-export function isElderDragon(champion: any): boolean {
-  if (!champion) return false
-  const key = champion.key as string | undefined
-  const name = champion.name as string | undefined
-  return (
-    key === 'DA_18_ElderDragon' ||
-    key === 'TFT18_ElderDragon' ||
-    (typeof name === 'string' && name.toLowerCase().includes('elder dragon'))
-  )
-}
-
-/** Returns true if trait is Riftbeast (Rồng Tự Nhiên / Quái Vật Hư Không). */
-export function isRiftbeastTrait(trait: any): boolean {
-  if (!trait) return false
-  const id = ((trait.id || trait.key || '') as string).toLowerCase()
-  const name = ((trait.name || '') as string).toLowerCase()
-  return (
-    id === 'da_riftbeast18' ||
-    id.includes('riftbeast') ||
-    name.includes('riftbeast')
-  )
-}
-
-/** Slot cost of a champion on the board (Elder Dragon = 2 slots, other champions = 1 slot). */
-export function getChampionSlotCost(champion: any): number {
-  return isElderDragon(champion) ? 2 : 1
-}
-
-/** Total slots consumed by a team roster. */
-export function getTeamTotalSlots(team: Array<any>): number {
-  return team.reduce((sum, c) => sum + getChampionSlotCost(c), 0)
-}
-
-/** Calculates trait count contributed by a champion (+2 for Elder Dragon to Riftbeast, or trait.amount / 1). */
-export function getChampionTraitAmount(champion: any, trait: any): number {
-  if (isElderDragon(champion) && isRiftbeastTrait(trait)) {
-    return 2
-  }
-  return trait?.amount ?? 1
-}
-
 /**
  * Automatically calculates a champion role at seed/crawl time using:
  * 1. Riot's explicit role if populated (APTank, ADFighter, ADCarry, etc.)

@@ -1,25 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { ACTIVE_SET_KEY } from "../../convex/gameConfig";
-import type { BuyPlan, ChampDef, CompTarget, Cost, GameConfig, GameEvent, GameState, Slot, Star } from "~/rollGame/engine";
+import { getChampionTraitAmount } from "../../convex/gameRules";
+import type { BuyPlan, ChampDef, CompTarget, Cost, GameConfig, GameEvent, GameState, RollRules, Slot, Star } from "~/rollGame/engine";
 import type { ArenaScene, PickResult } from "~/arena/scene";
 import { getImageUrl } from "~/utils";
 import {
     BUY_XP_COST,
     MAX_LEVEL,
     MIN_LEVEL,
-    POOL_SIZE,
     REROLL_COST,
-    SHOP_ODDS,
-    XP_TO_NEXT,
     bestStar,
+    boardSlotsUsed,
     buy,
     buyPlan,
     buyXp,
     copiesOf,
     createGame,
+    getPoolSize,
+    getRollRules,
+    getShopTier,
     moveUnit,
     ownedCopies,
     pendingTargets,
@@ -27,7 +28,7 @@ import {
     sell,
     sellValue,
 } from "~/rollGame/engine";
-import { decodeComp } from "~/rollGame/compParam";
+import { decodeComp, encodeComp } from "~/rollGame/compParam";
 import { COST_COLOR, STAR_COLOR } from "~/arena/theme";
 
 const TITLE = "TFT Comp Roll Simulator — T-Flex-T";
@@ -52,14 +53,14 @@ export const Route = createFileRoute("/roll")({
 });
 
 /** Level where each cost tier is usually rolled for. */
-const REROLL_LEVEL: Record<Cost, number> = { 1: 5, 2: 6, 3: 7, 4: 8, 5: 9 };
+const REROLL_LEVEL = { 1: 5, 2: 6, 3: 7, 4: 8, 5: 9 };
 
 const LOL_GOLD = "#c8aa6e";
 
 const DENIED_TEXT: Record<"gold" | "bench" | "board", string> = {
     gold: "Not enough gold",
     bench: "Your bench is full",
-    board: "Board is full — level up to field more units",
+    board: "Not enough board slots — level up or move units to the bench",
 };
 
 function Coin({ size = 14 }: { size?: number }) {
@@ -93,15 +94,22 @@ const MAX_COMP = 10;
  * Gold covers buying every copy plus rolling (much more for 3★ targets).
  */
 function suggestSettings(targets: ReadonlyArray<CompTarget>, champs: ReadonlyMap<string, ChampDef>) {
-    const costs = targets.map((t) => champs.get(t.key)?.cost ?? 1);
-    const threeStarCosts = costs.filter((_, i) => targets[i].star === 3);
-    const levelCost = (Math.max(1, ...(threeStarCosts.length ? threeStarCosts : costs)) as Cost);
-    const gold = targets.reduce((sum, t, i) => sum + costs[i] * (copiesOf(t.star) + (t.star === 3 ? 50 : 8)), 30);
-    return { level: REROLL_LEVEL[levelCost], gold: Math.round(gold / 10) * 10 };
+    let level = REROLL_LEVEL[1];
+    let threeStarLevel = 0;
+    let gold = 30;
+    for (const target of targets) {
+        const cost = champs.get(target.key)?.cost ?? 1;
+        const rollLevel = REROLL_LEVEL[getShopTier(cost)];
+        level = Math.max(level, rollLevel);
+        if (target.star === 3) threeStarLevel = Math.max(threeStarLevel, rollLevel);
+        gold += cost * (copiesOf(target.star) + (target.star === 3 ? 50 : 8));
+    }
+    return { level: threeStarLevel || level, gold: Math.round(gold / 10) * 10 };
 }
 
 function SetupModal({
     champs,
+    rules,
     traitIcons,
     initial,
     initialTargets,
@@ -109,6 +117,7 @@ function SetupModal({
     onClose,
 }: {
     champs: Array<ChampDef>;
+    rules: RollRules;
     traitIcons: Map<string, string | undefined>;
     initial: GameConfig | null;
     /** Comp passed from the builder (`?comp=`); used when there is no previous config. */
@@ -117,6 +126,7 @@ function SetupModal({
     onClose: (() => void) | null;
 }) {
     const champByKey = useMemo(() => new Map(champs.map((c) => [c.key, c])), [champs]);
+    const costs = useMemo(() => [null, ...new Set(champs.map((c) => c.cost))], [champs]);
     const [targets, setTargets] = useState<Array<CompTarget>>(
         () => initial?.targets ?? initialTargets.filter((t) => champByKey.has(t.key)).slice(0, MAX_COMP),
     );
@@ -142,19 +152,24 @@ function SetupModal({
         );
     const setStar = (key: string, star: Star) => setTargets((prev) => prev.map((t) => (t.key === key ? { ...t, star } : t)));
 
-    // Unique traits across the comp, like the builder's trait panel (counts only).
+    // Trait contributions at each target's selected star level.
     const traitCounts = new Map<string, { name: string; count: number }>();
     for (const t of targets) {
-        for (const tr of champByKey.get(t.key)?.traits ?? []) {
+        const champ = champByKey.get(t.key);
+        if (!champ) continue;
+        for (const tr of champ.traits) {
             const cur = traitCounts.get(tr.id);
-            traitCounts.set(tr.id, { name: tr.name, count: (cur?.count ?? 0) + 1 });
+            traitCounts.set(tr.id, {
+                name: tr.name,
+                count: (cur?.count ?? 0) + getChampionTraitAmount(champ, tr, t.star),
+            });
         }
     }
     const traits = [...traitCounts].sort((a, b) => b[1].count - a[1].count);
 
     const impossible = targets.filter((t) => {
         const champ = champByKey.get(t.key);
-        return !champ || copiesOf(t.star) > POOL_SIZE[champ.cost] - contested;
+        return !champ || copiesOf(t.star) > getPoolSize(champ.cost) - contested;
     });
     const copiesNeeded = targets.reduce((sum, t) => sum + copiesOf(t.star), 0);
     const shown = champs.filter(
@@ -173,9 +188,15 @@ function SetupModal({
                             ROLL YOUR COMP
                         </h1>
                         <p className="text-xs text-gray-400 mt-1">
-                            Pick up to {MAX_COMP} champions and the star level each must reach. Set 18 shop odds &amp; pool
-                            sizes, 2g reroll, 4g for 4 XP. You win when every unit of the comp is done.
+                            Pick up to {MAX_COMP} champions and the star level each must reach. {rules.name} shop odds
+                            and pool sizes, 2g reroll, 4g for 4 XP. You win when every unit of the comp is done.
                         </p>
+                        {rules.postUnlockTargets && (
+                            <p className="mt-1 text-xs text-gray-400">
+                                Unlockable targets start unlocked; other unlockables stay out of your shop.
+                                Unlock quests and appearance modifiers aren&apos;t simulated. Champions above 5 gold share Legendary shop odds.
+                            </p>
+                        )}
                     </div>
                     {onClose && (
                         <button onClick={onClose} className="text-gray-400 hover:text-white text-lg leading-none px-2">
@@ -265,7 +286,7 @@ function SetupModal({
                             placeholder="Search…"
                             className="w-32 rounded border border-white/10 bg-white/5 px-2 py-1 text-xs text-gray-200 placeholder-gray-600 focus:border-amber-500/50 focus:outline-none"
                         />
-                        {([null, 1, 2, 3, 4, 5] as const).map((c) => (
+                        {costs.map((c) => (
                             <button
                                 key={c ?? "all"}
                                 onClick={() => setCostFilter(c)}
@@ -287,7 +308,7 @@ function SetupModal({
                                 <button
                                     key={c.key}
                                     onClick={() => toggle(c)}
-                                    title={`${c.name} ($${c.cost})`}
+                                    title={`${c.name} ($${c.cost})${c.isLocked ? " — unlockable" : ""}`}
                                     className={`flex w-12 flex-col items-center gap-0.5 transition-opacity ${active ? "" : "opacity-70 hover:opacity-100"}`}
                                 >
                                     <span
@@ -360,8 +381,8 @@ function SetupModal({
                 </div>
                 <div className="mt-2 flex flex-wrap items-center gap-3 rounded border border-white/10 bg-black/30 p-2 text-xs">
                     <span className="text-gray-400">Shop odds at level {levelValue}:</span>
-                    {SHOP_ODDS[levelValue].map((p, i) => (
-                        <span key={i} style={{ color: COST_COLOR[i + 1] }}>
+                    {rules.shopOdds[levelValue].map((p, i) => (
+                        <span key={i} style={{ color: COST_COLOR[i + 1] }} title={i === 4 ? "Legendary" : `${i + 1}-cost`}>
                             ● {p}%
                         </span>
                     ))}
@@ -371,6 +392,13 @@ function SetupModal({
                         </span>
                     )}
                 </div>
+                <Link
+                    to="/roll-odds"
+                    search={{ comp: targets.length ? encodeComp(targets) : undefined }}
+                    className="mt-3 inline-block text-sm font-semibold text-amber-300 hover:text-amber-200"
+                >
+                    {targets.length ? "Calculate odds for these targets →" : "Roll Odds Calculator →"}
+                </Link>
 
                 <button
                     disabled={targets.length === 0 || impossible.length > 0}
@@ -509,23 +537,39 @@ function HudButton({
 
 // ── Main ─────────────────────────────────────────────────────────────────────
 function RollComponent() {
-    const champions = useQuery(api.queries.listChampions, { setKey: ACTIVE_SET_KEY });
-    const traits = useQuery(api.queries.getTraits, { setKey: ACTIVE_SET_KEY });
+    const activeSet = useQuery(api.sets.getActive);
+    if (activeSet === undefined) {
+        return <div className="p-6 text-center text-sm text-gray-400">Loading active set…</div>;
+    }
+    if (!activeSet) {
+        return <div className="p-6 text-center text-sm text-gray-400">No active set configured.</div>;
+    }
+    return <RollArena key={activeSet.setKey} setKey={activeSet.setKey} />;
+}
+
+function RollArena({ setKey }: { setKey: string }) {
+    const rules = getRollRules(setKey);
+    const champions = useQuery(api.queries.listChampions, { setKey });
+    const traits = useQuery(api.queries.getTraits, { setKey });
     const { comp } = Route.useSearch();
     const compFromUrl = useMemo(() => decodeComp(comp), [comp]);
 
     const champDefs = useMemo<Array<ChampDef>>(
         () =>
             (champions ?? [])
-                .filter((c) => c.key && c.name && c.cost && c.cost >= 1 && c.cost <= 5 && c.isLocked !== true)
+                .filter((c) =>
+                    c.key && c.name && c.cost && c.cost >= 1 && c.cost <= rules.maxCost &&
+                    (rules.postUnlockTargets || c.isLocked !== true),
+                )
                 .map((c) => ({
                     key: c.key!,
                     name: c.name!,
                     cost: c.cost as Cost,
                     iconPath: c.iconPath,
-                    traits: (c.traits ?? []).map((t) => ({ id: t.id, name: t.name })),
+                    isLocked: c.isLocked,
+                    traits: c.traits ?? [],
                 })),
-        [champions],
+        [champions, rules],
     );
     const traitIcons = useMemo(() => new Map((traits ?? []).map((t) => [t.key ?? "", t.iconPath])), [traits]);
     const [draggingId, setDraggingId] = useState<number | null>(null);
@@ -560,7 +604,7 @@ function RollComponent() {
     const startGame = useCallback(
         (cfg: GameConfig) => {
             setConfig(cfg);
-            setGame(createGame(champDefs, cfg, Math.random));
+            setGame(createGame(champDefs, cfg, Math.random, rules));
             lastEventSeq.current = -1;
             feedbackSeq.current = -1;
             clearTimeout(winTimer.current);
@@ -568,7 +612,7 @@ function RollComponent() {
             setShowWin(false);
             setSetupOpen(false);
         },
-        [champDefs],
+        [champDefs, rules],
     );
 
     // ── three.js lifecycle (client only, lazy chunk) ─────────────────────────
@@ -623,11 +667,11 @@ function RollComponent() {
                 cost: game?.champs.get(u.champKey)?.cost ?? 1,
                 iconUrl: getImageUrl(game?.champs.get(u.champKey)?.iconPath),
                 // Built by scripts/tft-models/build_models.py; a missing file falls back to the portrait token.
-                modelUrl: `/models/${ACTIVE_SET_KEY}/${u.champKey}.glb`,
+                modelUrl: setKey === "TFTSet19" ? null : `/models/${setKey}/${u.champKey}.glb`,
             })),
             fresh ? game.events : [],
         );
-    }, [sceneReady, game]);
+    }, [sceneReady, game, setKey]);
 
     useEffect(() => {
         sceneRef.current?.setSelected(selectedId);
@@ -714,8 +758,9 @@ function RollComponent() {
     const sellUnit = game?.units.find((u) => u.id === (draggingId ?? selectedId)) ?? null;
     const sellChamp = sellUnit ? game?.champs.get(sellUnit.champKey) : undefined;
     const hoveredPlan = game && hoveredShop !== null ? buyPlan(game, hoveredShop).indices : [];
-    const boardCount = game?.units.filter((u) => u.slot.area === "board").length ?? 0;
+    const boardCount = game ? boardSlotsUsed(game) : 0;
     const benchCount = game?.units.filter((u) => u.slot.area === "bench").length ?? 0;
+    const xpToNext = game?.rules.xpToNext[game.level];
     const outOfGold =
         game && !game.won && game.gold < REROLL_COST &&
         !game.shop.some((k) => !!k && pendingKeys.has(k) && (game.champs.get(k)?.cost ?? 99) <= game.gold);
@@ -815,6 +860,9 @@ function RollComponent() {
                             Setup
                         </button>
                     </div>
+                    <Link to="/roll-odds" search={{ comp: encodeComp(game.config.targets) }} className="mt-2 block text-center text-xs font-semibold text-amber-300 hover:text-amber-200">
+                        Roll Odds Calculator →
+                    </Link>
                 </div>
             )}
 
@@ -875,30 +923,30 @@ function RollComponent() {
                             <div className="mb-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs">
                                 <div className="flex items-center gap-2">
                                     <span className="font-black text-white">Lv. {game.level}</span>
-                                    {game.level < MAX_LEVEL ? (
+                                    {xpToNext !== undefined ? (
                                         <span className="flex items-center gap-1 text-gray-400">
                                             <span className="relative h-1.5 w-20 overflow-hidden rounded bg-white/10">
                                                 <span
                                                     className="absolute inset-y-0 left-0 bg-sky-400"
-                                                    style={{ width: `${(game.xp / XP_TO_NEXT[game.level]) * 100}%` }}
+                                                    style={{ width: `${(game.xp / xpToNext) * 100}%` }}
                                                 />
                                             </span>
-                                            {game.xp}/{XP_TO_NEXT[game.level]}
+                                            {game.xp}/{xpToNext}
                                         </span>
                                     ) : (
                                         <span className="text-gray-500">Max</span>
                                     )}
                                 </div>
                                 <div className="flex gap-2.5 font-semibold">
-                                    {SHOP_ODDS[game.level].map((p, i) => (
-                                        <span key={i} className="flex items-center gap-1" style={{ color: COST_COLOR[i + 1] }}>
+                                    {game.rules.shopOdds[game.level].map((p, i) => (
+                                        <span key={i} className="flex items-center gap-1" style={{ color: COST_COLOR[i + 1] }} title={i === 4 ? "Legendary" : `${i + 1}-cost`}>
                                             <span className="h-2 w-2 rounded-full" style={{ background: COST_COLOR[i + 1] }} />
                                             {p}%
                                         </span>
                                     ))}
                                 </div>
                                 <span className="text-gray-500">
-                                    Board {boardCount}/{game.level} · Bench {benchCount}/9
+                                    Board {boardCount}/{game.level} slots · Bench {benchCount}/9
                                 </span>
                                 <button
                                     onClick={() => setGame((g) => (g ? { ...g, locked: !g.locked } : g))}
@@ -982,6 +1030,7 @@ function RollComponent() {
             {!loading && setupOpen && champDefs.length > 0 && (
                 <SetupModal
                     champs={champDefs}
+                    rules={rules}
                     traitIcons={traitIcons}
                     initial={config}
                     initialTargets={compFromUrl}

@@ -1,7 +1,6 @@
 import { v } from 'convex/values'
 import { action } from './_generated/server'
-import { internal } from './_generated/api'
-import { ACTIVE_SET_KEY } from './gameConfig'
+import { loadActiveSetData } from './activeSet'
 import {
   type DetailedChampionRole,
 } from './optimizerRoles'
@@ -189,21 +188,7 @@ export const recommendItemsForChampion = action({
     champKey: v.string(),
   },
   handler: async (ctx, { champKey }): Promise<ChampionItemRecommendationResult> => {
-    const champions: any[] = await ctx.runQuery(
-      internal.queries.getChampions,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
-    const items: any[] = await ctx.runQuery(internal.queries.getItemsInternal, {
-      setKey: ACTIVE_SET_KEY,
-    })
-    const traits: any[] = await ctx.runQuery(
-      internal.queries.getTraitsInternal,
-      {
-        setKey: ACTIVE_SET_KEY,
-      },
-    )
+    const { champions, items, traits } = await loadActiveSetData(ctx, ['champions', 'items', 'traits'])
 
     const traitMap = new Map<string, any>()
     for (const tr of traits) {
@@ -230,7 +215,7 @@ export const recommendItemsForChampion = action({
     })
 
     const classification = await classifyChampionRole({
-      name: champ.name,
+      name: champ.name ?? '',
       range: champ.stats?.range,
       desc: champ.ability?.desc,
       ability: champ.ability,
@@ -259,8 +244,8 @@ export const recommendItemsForChampion = action({
         if (!matchedItems.some((m) => m.key === foundItem.key)) {
           const tier = tiers[matchedItems.length] || 'BiS 4'
           matchedItems.push({
-            key: foundItem.key,
-            name: foundItem.name,
+            key: foundItem.key ?? '',
+            name: foundItem.name ?? '',
             iconPath: foundItem.iconPath,
             reason: roleConfig.tacticalReason,
             score: Number((5.0 - matchedItems.length * 0.2).toFixed(1)),

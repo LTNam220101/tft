@@ -1,35 +1,40 @@
 import { v } from "convex/values";
 import { query, internalQuery } from "./_generated/server";
-import { ACTIVE_SET_KEY } from "./gameConfig";
+import { requireActiveSet, resolveSetKey, type ActiveSetData } from "./activeSet";
 import { getChampionRole } from "./optimizerRoles";
 
-export const getChampions = internalQuery({
-    args: { setKey: v.string() },
-    handler: async (ctx, { setKey }) => {
-        return await ctx.db
-            .query("champions")
-            .withIndex("by_setKey_and_key", (q) => q.eq("setKey", setKey))
-            .collect();
+/**
+ * The active set's rows in ONE transaction, for actions. Resolving the set key and reading each table through
+ * separate runQuery calls could straddle a `sets:setActive` switch and mix two sets.
+ */
+export const getActiveSetData = internalQuery({
+    args: {
+        include: v.array(v.union(v.literal("champions"), v.literal("traits"), v.literal("items"))),
+    },
+    handler: async (ctx, { include }): Promise<ActiveSetData> => {
+        const { setKey } = await requireActiveSet(ctx.db);
+        const [champions, traits, items] = await Promise.all([
+            include.includes("champions")
+                ? ctx.db.query("champions").withIndex("by_setKey_and_key", (q) => q.eq("setKey", setKey)).collect()
+                : [],
+            include.includes("traits")
+                ? ctx.db.query("traits").withIndex("by_setKey_and_key", (q) => q.eq("setKey", setKey)).collect()
+                : [],
+            include.includes("items")
+                ? ctx.db.query("items").withIndex("by_setKey_and_key", (q) => q.eq("setKey", setKey)).collect()
+                : [],
+        ]);
+        return { setKey, champions, traits, items };
     },
 });
 
 export const getTraits = query({
     args: { setKey: v.optional(v.string()) },
     handler: async (ctx, { setKey }) => {
-        const key = setKey ?? ACTIVE_SET_KEY;
+        const key = await resolveSetKey(ctx.db, setKey);
         return await ctx.db
             .query("traits")
             .withIndex("by_setKey_and_key", (q) => q.eq("setKey", key))
-            .collect();
-    },
-});
-
-export const getTraitsInternal = internalQuery({
-    args: { setKey: v.string() },
-    handler: async (ctx, { setKey }) => {
-        return await ctx.db
-            .query("traits")
-            .withIndex("by_setKey_and_key", (q) => q.eq("setKey", setKey))
             .collect();
     },
 });
@@ -37,7 +42,7 @@ export const getTraitsInternal = internalQuery({
 export const getItems = query({
     args: { setKey: v.optional(v.string()) },
     handler: async (ctx, { setKey }) => {
-        const key = setKey ?? ACTIVE_SET_KEY;
+        const key = await resolveSetKey(ctx.db, setKey);
         return await ctx.db
             .query("items")
             .withIndex("by_setKey_and_key", (q) => q.eq("setKey", key))
@@ -45,20 +50,10 @@ export const getItems = query({
     },
 });
 
-export const getItemsInternal = internalQuery({
-    args: { setKey: v.string() },
-    handler: async (ctx, { setKey }) => {
-        return await ctx.db
-            .query("items")
-            .withIndex("by_setKey_and_key", (q) => q.eq("setKey", setKey))
-            .collect();
-    },
-});
-
 export const listChampions = query({
     args: { setKey: v.optional(v.string()) },
     handler: async (ctx, { setKey }) => {
-        const key = setKey ?? ACTIVE_SET_KEY;
+        const key = await resolveSetKey(ctx.db, setKey);
         const champions = await ctx.db
             .query("champions")
             .withIndex("by_setKey_and_key", (q) => q.eq("setKey", key))
@@ -83,7 +78,7 @@ export const getAugments = query({
         tier: v.optional(v.number()),
     },
     handler: async (ctx, { setKey, tier }) => {
-        const key = setKey ?? ACTIVE_SET_KEY;
+        const key = await resolveSetKey(ctx.db, setKey);
         let queryBuilder;
         if (tier !== undefined) {
             queryBuilder = ctx.db
@@ -107,7 +102,7 @@ export const getAugments = query({
 export const getComponents = query({
     args: { setKey: v.optional(v.string()) },
     handler: async (ctx, { setKey }) => {
-        const key = setKey ?? ACTIVE_SET_KEY;
+        const key = await resolveSetKey(ctx.db, setKey);
         const items = await ctx.db
             .query("items")
             .withIndex("by_setKey_and_key", (q) => q.eq("setKey", key))
@@ -119,7 +114,7 @@ export const getComponents = query({
 export const getItemRecipes = query({
     args: { setKey: v.optional(v.string()) },
     handler: async (ctx, { setKey }) => {
-        const key = setKey ?? ACTIVE_SET_KEY;
+        const key = await resolveSetKey(ctx.db, setKey);
         const items = await ctx.db
             .query("items")
             .withIndex("by_setKey_and_key", (q) => q.eq("setKey", key))

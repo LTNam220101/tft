@@ -12,8 +12,14 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ArcadeRouteImport } from './routes/arcade'
 import { Route as BuilderRouteImport } from './routes/builder'
+import { Route as CmsRouteImport } from './routes/cms'
+import { Route as GuidesRouteImport } from './routes/guides'
+import { Route as ItemsRouteImport } from './routes/items'
 import { Route as RollRouteImport } from './routes/roll'
+import { Route as RollOddsRouteImport } from './routes/roll-odds'
 import { Route as SsoCallbackRouteImport } from './routes/sso-callback'
+import { Route as StatsRouteImport } from './routes/stats'
+import { Route as MetaVnRouteImport } from './routes/meta.vn'
 import { Route as PlayerNameTagRouteImport } from './routes/player.$name.$tag'
 
 const IndexRoute = IndexRouteImport.update({
@@ -31,14 +37,44 @@ const BuilderRoute = BuilderRouteImport.update({
   path: '/builder',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CmsRoute = CmsRouteImport.update({
+  id: '/cms',
+  path: '/cms',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GuidesRoute = GuidesRouteImport.update({
+  id: '/guides',
+  path: '/guides',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ItemsRoute = ItemsRouteImport.update({
+  id: '/items',
+  path: '/items',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RollRoute = RollRouteImport.update({
   id: '/roll',
   path: '/roll',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RollOddsRoute = RollOddsRouteImport.update({
+  id: '/roll-odds',
+  path: '/roll-odds',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SsoCallbackRoute = SsoCallbackRouteImport.update({
   id: '/sso-callback',
   path: '/sso-callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StatsRoute = StatsRouteImport.update({
+  id: '/stats',
+  path: '/stats',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MetaVnRoute = MetaVnRouteImport.update({
+  id: '/meta/vn',
+  path: '/meta/vn',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PlayerNameTagRoute = PlayerNameTagRouteImport.update({
@@ -51,16 +87,28 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
+  '/cms': typeof CmsRoute
+  '/guides': typeof GuidesRoute
+  '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
+  '/roll-odds': typeof RollOddsRoute
   '/sso-callback': typeof SsoCallbackRoute
+  '/stats': typeof StatsRoute
+  '/meta/vn': typeof MetaVnRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
+  '/cms': typeof CmsRoute
+  '/guides': typeof GuidesRoute
+  '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
+  '/roll-odds': typeof RollOddsRoute
   '/sso-callback': typeof SsoCallbackRoute
+  '/stats': typeof StatsRoute
+  '/meta/vn': typeof MetaVnRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRoutesById {
@@ -68,8 +116,14 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
+  '/cms': typeof CmsRoute
+  '/guides': typeof GuidesRoute
+  '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
+  '/roll-odds': typeof RollOddsRoute
   '/sso-callback': typeof SsoCallbackRoute
+  '/stats': typeof StatsRoute
+  '/meta/vn': typeof MetaVnRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRouteTypes {
@@ -78,24 +132,42 @@ export interface FileRouteTypes {
     | '/'
     | '/arcade'
     | '/builder'
+    | '/cms'
+    | '/guides'
+    | '/items'
     | '/roll'
+    | '/roll-odds'
     | '/sso-callback'
+    | '/stats'
+    | '/meta/vn'
     | '/player/$name/$tag'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/arcade'
     | '/builder'
+    | '/cms'
+    | '/guides'
+    | '/items'
     | '/roll'
+    | '/roll-odds'
     | '/sso-callback'
+    | '/stats'
+    | '/meta/vn'
     | '/player/$name/$tag'
   id:
     | '__root__'
     | '/'
     | '/arcade'
     | '/builder'
+    | '/cms'
+    | '/guides'
+    | '/items'
     | '/roll'
+    | '/roll-odds'
     | '/sso-callback'
+    | '/stats'
+    | '/meta/vn'
     | '/player/$name/$tag'
   fileRoutesById: FileRoutesById
 }
@@ -103,8 +175,14 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ArcadeRoute: typeof ArcadeRoute
   BuilderRoute: typeof BuilderRoute
+  CmsRoute: typeof CmsRoute
+  GuidesRoute: typeof GuidesRoute
+  ItemsRoute: typeof ItemsRoute
   RollRoute: typeof RollRoute
+  RollOddsRoute: typeof RollOddsRoute
   SsoCallbackRoute: typeof SsoCallbackRoute
+  StatsRoute: typeof StatsRoute
+  MetaVnRoute: typeof MetaVnRoute
   PlayerNameTagRoute: typeof PlayerNameTagRoute
 }
 
@@ -131,6 +209,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BuilderRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/cms': {
+      id: '/cms'
+      path: '/cms'
+      fullPath: '/cms'
+      preLoaderRoute: typeof CmsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/guides': {
+      id: '/guides'
+      path: '/guides'
+      fullPath: '/guides'
+      preLoaderRoute: typeof GuidesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/items': {
+      id: '/items'
+      path: '/items'
+      fullPath: '/items'
+      preLoaderRoute: typeof ItemsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/roll': {
       id: '/roll'
       path: '/roll'
@@ -138,11 +237,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RollRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/roll-odds': {
+      id: '/roll-odds'
+      path: '/roll-odds'
+      fullPath: '/roll-odds'
+      preLoaderRoute: typeof RollOddsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/sso-callback': {
       id: '/sso-callback'
       path: '/sso-callback'
       fullPath: '/sso-callback'
       preLoaderRoute: typeof SsoCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/stats': {
+      id: '/stats'
+      path: '/stats'
+      fullPath: '/stats'
+      preLoaderRoute: typeof StatsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/meta/vn': {
+      id: '/meta/vn'
+      path: '/meta/vn'
+      fullPath: '/meta/vn'
+      preLoaderRoute: typeof MetaVnRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/player/$name/$tag': {
@@ -159,8 +279,14 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ArcadeRoute: ArcadeRoute,
   BuilderRoute: BuilderRoute,
+  CmsRoute: CmsRoute,
+  GuidesRoute: GuidesRoute,
+  ItemsRoute: ItemsRoute,
   RollRoute: RollRoute,
+  RollOddsRoute: RollOddsRoute,
   SsoCallbackRoute: SsoCallbackRoute,
+  StatsRoute: StatsRoute,
+  MetaVnRoute: MetaVnRoute,
   PlayerNameTagRoute: PlayerNameTagRoute,
 }
 export const routeTree = rootRouteImport

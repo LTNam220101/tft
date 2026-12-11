@@ -1,0 +1,35 @@
+type BoardChampion = { key?: string; name?: string }
+type BoardTrait = { id: string; name?: string; amount?: number }
+
+const KDA = 'DA_KDA19'
+export const COLLAB_TRAIT_ID = 'DA_Collab19'
+export const SMEECH_UNLOCK = { championKey: 'DA_Smeech19', level: 9, activeTraits: 9 } as const
+
+function isElderDragon(champion: BoardChampion | null | undefined) {
+  return champion?.key === 'DA_18_ElderDragon' || champion?.key === 'TFT18_ElderDragon' ||
+    champion?.name?.toLowerCase().includes('elder dragon') === true
+}
+
+export function getChampionSlotCost(champion: BoardChampion | null | undefined): number {
+  return champion?.key === 'DA_BaronNashor19' || isElderDragon(champion) ? 2 : 1
+}
+
+export function getChampionTraitAmount(
+  champion: BoardChampion | null | undefined,
+  trait: BoardTrait,
+  star = 1,
+): number {
+  if (trait.id === KDA) return star
+  if (isElderDragon(champion) &&
+      (trait.id.toLowerCase().includes('riftbeast') || trait.name?.toLowerCase().includes('riftbeast'))) return 2
+  return trait.amount ?? 1
+}
+
+/** A K/DA Emblem contributes its holder's stars, just like a native member. */
+export function getEmblemTraitAmount(traitId: string, star: number): number {
+  return traitId === KDA ? star : 1
+}
+
+export function getSetLabel(setKey?: string): string {
+  return setKey ? setKey.replace(/^TFTSet/, 'Set ') : 'TFT'
+}
