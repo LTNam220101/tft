@@ -24,6 +24,7 @@ import type * as optimizerRoles from "../optimizerRoles.js";
 import type * as optimizerSetBonuses from "../optimizerSetBonuses.js";
 import type * as queries from "../queries.js";
 import type * as riot from "../riot.js";
+import type * as riotPlayer from "../riotPlayer.js";
 import type * as set19BuildSamples from "../set19BuildSamples.js";
 import type * as sets from "../sets.js";
 import type * as typesafe from "../typesafe.js";
@@ -55,6 +56,7 @@ declare const fullApi: ApiFromModules<{
   optimizerSetBonuses: typeof optimizerSetBonuses;
   queries: typeof queries;
   riot: typeof riot;
+  riotPlayer: typeof riotPlayer;
   set19BuildSamples: typeof set19BuildSamples;
   sets: typeof sets;
   typesafe: typeof typesafe;

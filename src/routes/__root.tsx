@@ -15,17 +15,6 @@ import {
   HextechOverlayProvider,
 } from '~/hextechOverlay/HextechOverlaySystem';
 
-// const PLATFORMS = [
-//   { value: "vn2", label: "VN" },
-//   { value: "na1", label: "NA" },
-//   { value: "euw1", label: "EUW" },
-//   { value: "kr", label: "KR" },
-//   { value: "sg2", label: "SG" },
-//   { value: "jp1", label: "JP" },
-//   { value: "br1", label: "BR" },
-//   { value: "eun1", label: "EUNE" },
-// ] as const;
-
 const SITE_URL = 'https://tflext.gnoulman.com'
 const SITE_NAME = 'T-Flex-T'
 const DEFAULT_DESCRIPTION = 'TFT team composition optimizer and builder — find trait synergies, build your own comp, and analyze your match history.'
@@ -121,19 +110,6 @@ function RootComponent() {
 }
 
 function NavHeader() {
-  // const [searchInput, setSearchInput] = React.useState("");
-  // const [platform, setPlatform] = React.useState("vn2");
-
-  // const handleSearch = (e: React.FormEvent) => {
-  //   e.preventDefault();
-  //   const hashIdx = searchInput.indexOf("#");
-  //   if (hashIdx < 1) return;
-  //   const name = searchInput.slice(0, hashIdx).trim();
-  //   const tag = searchInput.slice(hashIdx + 1).trim();
-  //   if (!name || !tag) return;
-  //   window.location.href = `/player/${encodeURIComponent(name)}/${encodeURIComponent(tag)}?platform=${encodeURIComponent(platform)}`;
-  // };
-
   return (
     <header className="sticky top-0 z-50 border-b border-white/5 bg-[#07070c]/95 backdrop-blur-sm">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 lg:flex-nowrap">
@@ -176,6 +152,12 @@ function NavHeader() {
             className="whitespace-nowrap px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
           >
             Roll Odds
+          </Link>
+          <Link
+            to="/stats"
+            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
+          >
+            Stats
           </Link>
           <Link
             to="/arcade"

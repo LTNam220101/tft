@@ -1,512 +1,437 @@
-import { useEffect, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
+import { ClientOnly, Link, createFileRoute } from "@tanstack/react-router";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAction } from "convex/react";
+import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
-import type { MatchParticipant, PlayerAnalysisResult } from "../../convex/riot";
+import type { MatchEntry, MatchParticipant, PlayerAnalysisResult } from "../../convex/riot";
+import type { MatchFilters, MatchSummary, UsageRow } from "~/playerStats";
+import { PLAYER_REGIONS } from "~/playerRegions";
+import { catalogLabel, filterMatches, mergeMatchPages, metadataValue, queueLabel, setLabel, summarizeMatches } from "~/playerStats";
 import { getImageUrl, getSummonerIconUrl } from "~/utils";
 
 export const Route = createFileRoute("/player/$name/$tag")({
     validateSearch: (search: Record<string, unknown>) => ({
-        platform: (search.platform as string | undefined) ?? "vn2",
+        platform: PLAYER_REGIONS.find(region => region.value === search.platform)?.value ?? "vn2",
     }),
-    head: ({ params }) => {
-        const title = `${decodeURIComponent(params.name)}#${decodeURIComponent(params.tag)} — TFT Profile | T-Flex-T`
-        const description = `TFT match history, ranked stats, and top comps for ${decodeURIComponent(params.name)}#${decodeURIComponent(params.tag)}.`
-        return {
-            meta: [
-                { title },
-                { name: "description", content: description },
-                { property: "og:title", content: title },
-                { property: "og:description", content: description },
-            ],
-        }
-    },
+    head: ({ params }) => ({
+        meta: [
+            { title: `${params.name}#${params.tag} — TFT Profile | T-Flex-T` },
+            { name: "description", content: "Recent TFT match history, placements, and final boards from Riot." },
+            { name: "robots", content: "noindex" },
+        ],
+    }),
     component: PlayerComponent,
 });
 
-const TIER_COLORS: Record<string, string> = {
-    IRON: "text-slate-400", BRONZE: "text-amber-700", SILVER: "text-slate-300",
-    GOLD: "text-yellow-400", PLATINUM: "text-cyan-400", EMERALD: "text-emerald-400",
-    DIAMOND: "text-blue-400", MASTER: "text-purple-400", GRANDMASTER: "text-red-400",
-    CHALLENGER: "text-yellow-300",
-};
+const PANEL = "rounded-xl border border-white/10 bg-[#12121a]";
+const BUTTON = "rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-gray-200 hover:bg-white/10 disabled:cursor-wait disabled:opacity-60";
+const SELECT = "mt-1 block w-full min-w-0 rounded-lg border border-white/15 bg-[#191923] px-3 py-2.5 text-sm text-gray-100";
+const MATCH_DATE = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
+const VIEWS = ["Matches", "Units", "Traits", "Items"] as const;
+const FIRST_PAGE: { start: number; endTime?: number } = { start: 0 };
+type View = (typeof VIEWS)[number];
 
-const TIER_EMBLEM: Record<string, string> = {
-    IRON: "⚙", BRONZE: "🥉", SILVER: "🥈", GOLD: "🥇",
-    PLATINUM: "💠", EMERALD: "💚", DIAMOND: "💎",
-    MASTER: "🔮", GRANDMASTER: "🔴", CHALLENGER: "⭐",
-};
-
-function placementBadgeClass(p: number): string {
-    if (p === 1) return "bg-yellow-400 text-black font-bold";
-    if (p === 2) return "bg-slate-300 text-black font-bold";
-    if (p === 3) return "bg-amber-600 text-white font-bold";
-    if (p <= 4) return "bg-green-700 text-white font-semibold";
-    return "bg-slate-700 text-slate-400";
+function percentage(count: number, total: number) {
+    return `${((count / total) * 100).toFixed(1)}%`;
 }
 
-function placementBarClass(place: number): string {
-    if (place === 1) return "bg-yellow-400";
-    if (place === 2) return "bg-slate-300";
-    if (place === 3) return "bg-amber-600";
-    if (place <= 4) return "bg-green-600";
-    return "bg-slate-600";
+function errorMessage(error: unknown, fallback: string) {
+    return error instanceof ConvexError && typeof error.data === "string" ? error.data : fallback;
 }
 
-function pct(n: number): string { return `${(n * 100).toFixed(1)}%`; }
-function fmt(n: number, decimals = 2): string { return n.toFixed(decimals); }
-
-function formatRound(round: number): string {
-    if (round <= 3) return `1-${round}`;
-    const r = round - 3;
-    const stage = Math.floor((r - 1) / 7) + 2;
-    const stageRound = ((r - 1) % 7) + 1;
-    return `${stage}-${stageRound}`;
-}
-
-function formatMatchDate(ms: number): string {
-    const h = Math.floor((Date.now() - ms) / 3600000);
-    if (h < 1) return "just now";
-    if (h < 24) return `${h}h ago`;
-    const d = Math.floor(h / 24);
-    return d === 1 ? "yesterday" : `${d}d ago`;
-}
-
-function costBorderClass(cost: number): string {
-    if (cost >= 5) return "border-yellow-400";
-    if (cost === 4) return "border-purple-400";
-    if (cost === 3) return "border-blue-400";
+function costBorder(cost?: number) {
     if (cost === 2) return "border-green-500";
-    return "border-gray-600";
+    if (cost === 3) return "border-blue-400";
+    if (cost === 4) return "border-purple-400";
+    if (cost === 5) return "border-amber-400";
+    return "border-white/20";
 }
 
-function traitStyleBg(style: number): string {
-    if (style >= 4) return "bg-linear-to-br from-pink-400 to-cyan-300";
-    if (style === 3) return "bg-yellow-500";
-    if (style === 2) return "bg-slate-400";
-    return "bg-amber-800";
-}
-
-type TabKey = "matches" | "stats" | "units" | "traits";
-
-function UnitIcon({ unit, xs }: {
-    unit: { id: string; tier: number; cost: number; iconPath?: string; name?: string };
-    xs?: boolean;
-}) {
-    const dim = xs ? "w-7 h-7" : "w-8 h-8";
+function Portrait({ name, url, className = "" }: { name: string; url?: string; className?: string }) {
     return (
-        <div className="relative shrink-0">
-            <img
-                src={getImageUrl(unit.iconPath)}
-                alt={unit.name ?? unit.id}
-                className={`${dim} rounded border-2 ${costBorderClass(unit.cost)} object-cover bg-white/5`}
-                onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-            />
-            {unit.tier >= 2 && (
-                <span className="absolute -top-1 left-0 right-0 text-center text-[8px] text-yellow-300 leading-none pointer-events-none">
-                    {"★".repeat(unit.tier)}
+        <span aria-hidden="true" className={`relative inline-grid shrink-0 place-items-center overflow-hidden rounded border bg-[#232333] font-bold text-gray-300 ${className}`}>
+            {name.charAt(0)}
+            {url && (
+                <img key={url} src={url} alt="" loading="lazy" className="absolute inset-0 size-full object-cover"
+                    onError={event => { event.currentTarget.hidden = true; }} />
+            )}
+        </span>
+    );
+}
+
+function Placement({ place }: { place: number }) {
+    return (
+        <span className={`grid min-w-10 shrink-0 place-items-center rounded-lg px-2 py-1.5 text-sm font-bold tabular-nums ${place === 1 ? "bg-amber-400 text-gray-950" : "bg-white/10 text-gray-100"}`}>
+            {place > 0 ? <><span className="sr-only">Placement </span>#{place}</> : <span aria-label="Placement unavailable">—</span>}
+        </span>
+    );
+}
+
+function MatchBoard({ player, isMe }: { player: MatchParticipant; isMe: boolean }) {
+    const activeTraits = player.traits.filter(trait => trait.style > 0);
+    return (
+        <li className={`rounded-lg border p-3 ${isMe ? "border-amber-500/35 bg-amber-400/5" : "border-white/10 bg-black/15"}`}>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-gray-300">
+                <Placement place={player.placement} />
+                {isMe && <strong className="text-amber-300">Your board</strong>}
+                {player.level > 0 && <span>Level {player.level}</span>}
+                {player.lastRound > 0 && <span>Last round: {player.lastRound}</span>}
+                <span>{player.goldLeft.toLocaleString()} gold left</span>
+                <span>{player.damageDealt.toLocaleString()} damage to players</span>
+            </div>
+            <ul aria-label="Active traits" className="mt-3 flex flex-wrap gap-1.5 text-xs text-gray-200">
+                {activeTraits.map(trait => {
+                    const name = catalogLabel(trait.name, trait.displayName);
+                    return (
+                        <li key={trait.name} title={trait.name} className="flex min-w-0 max-w-full items-center gap-1.5 rounded bg-white/10 px-2 py-1">
+                            <Portrait name={name} url={getImageUrl(trait.iconPath)} className="size-5 border-white/15 text-[10px]" />
+                            <span className="wrap-anywhere">{name} ×{trait.numUnits}</span>
+                        </li>
+                    );
+                })}
+            </ul>
+            {player.units.length ? (
+                <ul aria-label="Final units" className="mt-3 grid grid-cols-1 gap-2 min-[400px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
+                    {player.units.map((unit, index) => {
+                        const name = catalogLabel(unit.id, unit.name);
+                        return (
+                            <li key={`${unit.id}:${index}`} className="min-w-0 rounded-lg bg-white/5 p-2">
+                                <div title={unit.id} className="flex items-center gap-2">
+                                    <Portrait name={name} url={getImageUrl(unit.iconPath)} className={`size-8 text-xs ${costBorder(unit.cost)}`} />
+                                    <span className="min-w-0 wrap-anywhere text-xs font-semibold text-gray-100">{name}{unit.tier > 0 && <span className="ml-1 whitespace-nowrap text-amber-300">{unit.tier}★</span>}</span>
+                                </div>
+                                {unit.items.length > 0 && (
+                                    <ul aria-label="Equipped items" className="mt-2 flex flex-wrap gap-1">
+                                        {unit.items.map((item, itemIndex) => {
+                                            const itemName = catalogLabel(item.id, item.name);
+                                            return (
+                                                <li key={`${item.id}:${itemIndex}`} title={item.iconPath ? itemName : `${itemName} (${item.id})`} className="flex min-w-0 max-w-full items-center gap-1 text-[11px] text-gray-300">
+                                                    <Portrait name={itemName} url={getImageUrl(item.iconPath)} className="size-6 border-white/15" />
+                                                    <span className={item.iconPath ? "sr-only" : "wrap-anywhere"}>{itemName}</span>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ul>
+            ) : <p className="mt-2 text-sm text-gray-400">No units reported on this board.</p>}
+        </li>
+    );
+}
+
+function MatchCard({ match }: { match: MatchEntry }) {
+    const [open, setOpen] = useState(false);
+    const { player } = match;
+    return (
+        <details className="group rounded-lg border border-white/10 open:bg-black/15" onToggle={event => setOpen(event.currentTarget.open)}>
+            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-lg px-3 py-3 hover:bg-white/5 [&::-webkit-details-marker]:hidden">
+                <Placement place={player.placement} />
+                <span className="min-w-0 flex-1 basis-28 text-sm">
+                    <span className="block font-semibold text-gray-100">{queueLabel(match.queueId)}</span>
+                    <span className="mt-0.5 block wrap-anywhere text-xs text-gray-400">
+                        {setLabel(match.setKey)} · {match.patch ? `Game patch ${match.patch}` : "Unknown patch"}
+                        {match.gameDateTime > 0 && <> · <time dateTime={new Date(match.gameDateTime).toISOString()}>{MATCH_DATE.format(match.gameDateTime)}</time></>}
+                    </span>
                 </span>
+                <span className="ml-auto flex shrink-0 items-center gap-2 text-xs font-semibold text-amber-300">
+                    <span className="group-open:hidden">Final boards</span>
+                    <span className="hidden group-open:inline">Hide boards</span>
+                    <span aria-hidden="true" className="text-base group-open:rotate-180">⌄</span>
+                </span>
+                {player.units.length > 0 && (
+                    <span className="flex w-full flex-wrap gap-1" aria-label="Your final units">
+                        {player.units.map((unit, index) => {
+                            const name = catalogLabel(unit.id, unit.name);
+                            return (
+                                <span title={`${name}${unit.tier > 0 ? ` · ${unit.tier}★` : ""}`} key={`${unit.id}:${index}`}>
+                                    <Portrait name={name} url={getImageUrl(unit.iconPath)} className={`size-7 text-xs sm:size-8 ${costBorder(unit.cost)}`} />
+                                    <span className="sr-only">{name}</span>
+                                </span>
+                            );
+                        })}
+                    </span>
+                )}
+            </summary>
+            {open && (
+                <div className="px-3 pb-3">
+                    <p className="mb-2 text-xs text-gray-400">Final boards from Riot · {match.participants.length} players reported</p>
+                    <ul className="space-y-2">
+                        {[...match.participants].sort((a, b) => (a.placement || Infinity) - (b.placement || Infinity)).map(participant => (
+                            <MatchBoard key={participant.puuid} player={participant} isMe={participant.puuid === player.puuid} />
+                        ))}
+                    </ul>
+                </div>
             )}
-        </div>
+        </details>
     );
 }
 
-function TraitIcon({ trait, xs }: {
-    trait: { iconPath?: string; displayName: string; style: number };
-    xs?: boolean;
-}) {
-    const dim = xs ? "w-5 h-5" : "w-6 h-6";
-    const imgDim = xs ? "w-3 h-3" : "w-3.5 h-3.5";
+function SampleOverview({ summary }: { summary: MatchSummary }) {
+    const { placement, games, firstPlaces } = summary;
+    const topFour = placement?.topFour ?? null;
     return (
-        <div className={`${dim} rounded flex items-center justify-center shrink-0 ${traitStyleBg(trait.style)}`} title={trait.displayName}>
-            {trait.iconPath && (
-                <img
-                    src={getImageUrl(trait.iconPath)}
-                    alt={trait.displayName}
-                    className={`${imgDim} object-contain`}
-                    onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                />
-            )}
-        </div>
+        <section className={`${PANEL} space-y-4 p-4`} aria-label="Placement statistics">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+                <div>
+                    <h2 className="text-base font-semibold">Sample performance</h2>
+                    <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3">
+                        <div className="rounded-lg bg-white/5 p-3">
+                            <dt className="text-xs text-gray-400">First places</dt>
+                            <dd className="mt-1 text-lg font-bold tabular-nums">{firstPlaces}</dd>
+                        </div>
+                        {placement && (
+                            <div className="rounded-lg bg-white/5 p-3">
+                                <dt className="text-xs text-gray-400">Average place</dt>
+                                <dd className="mt-1 text-lg font-bold tabular-nums">{placement.average.toFixed(2)}</dd>
+                            </div>
+                        )}
+                        {placement && topFour !== null && (
+                            <div className="rounded-lg bg-white/5 p-3">
+                                <dt className="text-xs text-gray-400">Ranked top four</dt>
+                                <dd className="mt-1 text-lg font-bold tabular-nums">{percentage(topFour, placement.games)}</dd>
+                                <dd className="text-xs text-gray-400">{topFour} of {placement.games} placed games</dd>
+                            </div>
+                        )}
+                    </dl>
+                    {topFour === null && <p className="mt-3 text-xs text-gray-400">Top-four rate is only shown for a ranked-only sample with recorded placements.</p>}
+                    {!placement && <p className="mt-1 text-xs text-gray-400">Placement averages are only compared within a single standard Ranked or Normal queue.</p>}
+                    {placement && placement.games < games && <p className="mt-3 text-xs text-gray-400">Average and distribution use the {placement.games} games with a recorded placement.</p>}
+                </div>
+                <div>
+                    {placement ? (
+                        <>
+                            <h3 className="text-sm font-semibold">Placement distribution</h3>
+                            <ul className="mt-2 space-y-1">
+                                {placement.distribution.map((count, index) => (
+                                    <li key={index} className="flex items-center gap-2 text-xs tabular-nums text-gray-300">
+                                        <span className="w-5">#{index + 1}</span>
+                                        <span aria-hidden="true" className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
+                                            <span className="block h-full rounded-full bg-amber-400" style={{ width: percentage(count, placement.games) }} />
+                                        </span>
+                                        <span className="min-w-6 text-right">{count}<span className="sr-only"> games</span></span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    ) : (
+                        <>
+                            <h3 className="text-sm font-semibold">Games by mode</h3>
+                            <ul className="mt-2 divide-y divide-white/10 text-sm text-gray-300">
+                                {summary.queues.map(([queueId, count]) => (
+                                    <li key={queueId ?? "unknown"} className="flex justify-between gap-3 py-1.5">
+                                        <span>{queueLabel(queueId)}</span><span className="tabular-nums">{count}</span>
+                                    </li>
+                                ))}
+                            </ul>
+                        </>
+                    )}
+                </div>
+            </div>
+        </section>
     );
 }
 
-function ParticipantRow({ pt, isMe }: { pt: MatchParticipant; isMe: boolean }) {
-    const activeTraits = [...pt.traits]
-        .filter(t => t.style >= 1)
-        .sort((a, b) => b.style - a.style || b.numUnits - a.numUnits)
-    const sortedUnits = [...pt.units].sort((a, b) => b.tier - a.tier || b.cost - a.cost);
+function UsageList({ view, rows, games, comparePlacement }: { view: Exclude<View, "Matches">; rows: Array<UsageRow>; games: number; comparePlacement: boolean }) {
+    const detail = view === "Units" ? "Units present" : view === "Traits" ? "Active traits" : "Equipped items";
+    return (
+        <>
+            <p className="mb-3 text-sm text-gray-400">{detail} on your final boards, counted once per game per set. Usage is a share of the {games} selected games.</p>
+            {rows.length ? (
+                <ul aria-label={`${view} usage`} className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {rows.map(row => {
+                        const name = catalogLabel(row.id, row.name);
+                        return (
+                            <li key={`${row.setKey}:${row.id}`} title={row.id} className="flex items-start gap-2.5 rounded-lg border border-white/10 px-3 py-2">
+                                <Portrait name={name} url={getImageUrl(row.iconPath)} className={`size-9 text-xs ${costBorder(row.cost)}`} />
+                                <div className="min-w-0 text-xs text-gray-400">
+                                    <div className="wrap-anywhere text-sm font-semibold text-gray-100">{name}</div>
+                                    <div>{setLabel(row.setKey)} · {row.games} {row.games === 1 ? "game" : "games"} ({percentage(row.games, games)})</div>
+                                    {comparePlacement && row.placementGames > 0 && (
+                                        <div className="mt-0.5 text-gray-300">Avg. place {(row.placementSum / row.placementGames).toFixed(2)} · {row.placementGames} with placement</div>
+                                    )}
+                                </div>
+                            </li>
+                        );
+                    })}
+                </ul>
+            ) : <p className="text-sm text-gray-300">No {view.toLowerCase()} reported in the selected final boards.</p>}
+        </>
+    );
+}
+
+function PlayerHeader({ data, platform }: { data: PlayerAnalysisResult; platform: string }) {
+    const { account, summoner, rankedTFT } = data;
+    const region = PLAYER_REGIONS.find(entry => platform === entry.value)?.label ?? platform.toUpperCase();
+    return (
+        <header className={`${PANEL} flex flex-wrap items-center justify-between gap-4 p-4`}>
+            <div className="flex min-w-0 items-center gap-3">
+                <Portrait name={account.gameName} url={summoner ? getSummonerIconUrl(summoner.profileIconId) : undefined} className="size-12 border-white/15 text-lg sm:size-16" />
+                <div className="min-w-0">
+                    <h1 className="wrap-anywhere text-2xl font-bold">{account.gameName}<span className="ml-1 text-base font-normal text-gray-400">#{account.tagLine}</span></h1>
+                    <p className="mt-0.5 text-sm text-gray-400">{region}{summoner && ` · Level ${summoner.summonerLevel}`}</p>
+                </div>
+            </div>
+            <div className="text-sm">
+                <div className="text-xs font-semibold text-gray-400">Ranked standing · Riot</div>
+                {rankedTFT ? (
+                    <>
+                        <div className="mt-0.5 font-semibold text-amber-300"><span className="capitalize">{rankedTFT.tier.toLowerCase()}</span> {rankedTFT.rank} · {rankedTFT.leaguePoints} LP</div>
+                        <div className="text-xs text-gray-400">{rankedTFT.wins}W / {rankedTFT.losses}L (not filtered)</div>
+                    </>
+                ) : <div className="mt-0.5 text-gray-300">Ranked standing not available</div>}
+            </div>
+        </header>
+    );
+}
+
+function ProfileLoading({ name, tag }: { name: string; tag: string }) {
+    return (
+        <section role="status" className={`${PANEL} p-4`}>
+            <h1 className="wrap-anywhere text-xl font-bold">{name}#{tag}</h1>
+            <p className="mt-1 text-sm text-gray-400">Loading TFT profile and recent matches…</p>
+        </section>
+    );
+}
+
+function ProfileDashboard({ name, tag, platform }: { name: string; tag: string; platform: string }) {
+    const analyze = useAction(api.riot.getPlayerAnalysis);
+    const [filters, setFilters] = useState<MatchFilters>({ queue: "ranked", set: "", patch: "" });
+    const [view, setView] = useState<View>("Matches");
+    const query = useInfiniteQuery({
+        queryKey: ["riot-player-analysis", name, tag, platform],
+        queryFn: ({ pageParam }) => analyze({ gameName: name, tagLine: tag, platform, ...pageParam }),
+        initialPageParam: FIRST_PAGE,
+        getNextPageParam: (last, pages) => last.nextStart === null ? undefined : { start: last.nextStart, endTime: pages[0].endTime },
+        staleTime: Infinity,
+        retry: false,
+        retryOnMount: false,
+    });
+    const pages = query.data?.pages;
+    const sample = useMemo(() => pages ? mergeMatchPages(pages) : null, [pages]);
+    const matches = useMemo(() => sample ? filterMatches(sample.matches, filters) : null, [sample, filters]);
+    const summary = useMemo(() => matches ? summarizeMatches(matches) : null, [matches]);
+
+    if (!sample || !matches || !summary || !pages) {
+        return query.isError ? (
+            <section className={`${PANEL} space-y-3 p-4`}>
+                <div role="alert">
+                    <h1 className="wrap-anywhere text-xl font-bold">Could not load {name}#{tag}</h1>
+                    <p className="mt-1 text-sm text-red-300">{errorMessage(query.error, "Could not reach the TFT profile service. Try again shortly.")}</p>
+                </div>
+                <button type="button" className={BUTTON} onClick={() => { void query.refetch(); }}>Retry</button>
+            </section>
+        ) : <ProfileLoading name={name} tag={tag} />;
+    }
 
     return (
-        <div className={`flex items-center gap-2 px-3 py-2 text-xs border-l-2 ${isMe ? "bg-amber-500/10 border-amber-400" : "border-transparent"}`}>
-            <span className={`w-6 h-6 rounded flex items-center justify-center text-xs font-bold shrink-0 ${placementBadgeClass(pt.placement)}`}>
-                {pt.placement}
-            </span>
-            <span className="text-gray-500 w-12 shrink-0 font-mono tabular-nums">Lv{pt.level}</span>
-            <span className="text-gray-500 w-12 shrink-0 font-mono tabular-nums">{formatRound(pt.lastRound)}</span>
-            <span className="text-gray-600 w-24 shrink-0 font-mono tabular-nums">{pt.goldLeft}g · {pt.damageDealt}dmg</span>
-            <div className="flex gap-0.5 w-28 shrink-0 flex-wrap">
-                {activeTraits.map((trait, i) => (
-                    <TraitIcon key={i} trait={trait} xs />
-                ))}
-            </div>
-            <div className="flex gap-0.5 flex-wrap flex-1">
-                {sortedUnits.map((unit, i) => (
-                    <UnitIcon key={i} unit={unit} xs />
-                ))}
-            </div>
-        </div>
+        <>
+            <PlayerHeader data={pages[0]} platform={platform} />
+            <section aria-label="Match sample filters" className={`${PANEL} space-y-3 p-4`}>
+                <div role="status" aria-atomic="true">
+                    <h2 className="text-base font-semibold">Observed match sample</h2>
+                    <p className="mt-0.5 text-sm text-gray-300"><strong>{matches.length}</strong> selected of <strong>{sample.matches.length}</strong> unique matches loaded.</p>
+                    {sample.skipped > 0 && <p className="mt-1 text-sm text-amber-300">Partial data: {sample.skipped} unavailable {sample.skipped === 1 ? "match" : "matches"} skipped.</p>}
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3">
+                    <label className="text-sm text-gray-300">Queue
+                        <select className={SELECT} value={filters.queue} onChange={event => {
+                            const queue = event.currentTarget.value === "all" ? "all" : "ranked";
+                            setFilters(previous => ({ ...previous, queue }));
+                        }}>
+                            <option value="ranked">Ranked</option>
+                            <option value="all">All queues</option>
+                        </select>
+                    </label>
+                    <label className="text-sm text-gray-300">Set
+                        <select className={SELECT} value={filters.set} onChange={event => {
+                            const set = event.currentTarget.value;
+                            setFilters(previous => ({ ...previous, set }));
+                        }}>
+                            <option value="">All sets</option>
+                            {sample.sets.map(set => <option key={metadataValue(set)} value={metadataValue(set)}>{setLabel(set)}</option>)}
+                        </select>
+                    </label>
+                    <label className="text-sm text-gray-300">Game patch
+                        <select className={SELECT} value={filters.patch} onChange={event => {
+                            const patch = event.currentTarget.value;
+                            setFilters(previous => ({ ...previous, patch }));
+                        }}>
+                            <option value="">All patches</option>
+                            {sample.patches.map(patch => <option key={metadataValue(patch)} value={metadataValue(patch)}>{patch ?? "Unknown patch"}</option>)}
+                        </select>
+                    </label>
+                </div>
+                {query.isFetchNextPageError && <p role="alert" className="text-sm text-red-300">{errorMessage(query.error, "Could not load older matches. Your current sample is unchanged.")}</p>}
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    {query.hasNextPage && (
+                        <button type="button" className={BUTTON} disabled={query.isFetchingNextPage}
+                            onClick={() => { void query.fetchNextPage({ cancelRefetch: false }); }}>
+                            {query.isFetchingNextPage ? "Loading older matches…" : query.isFetchNextPageError ? "Retry loading older matches" : "Load older matches"}
+                        </button>
+                    )}
+                    <p className="text-xs text-gray-400">
+                        {query.hasNextPage ? "Filters only affect matches already loaded." : "No more matches in this lookup (up to 100 recent match IDs)."}
+                    </p>
+                </div>
+            </section>
+            {matches.length ? (
+                <>
+                    <SampleOverview summary={summary} />
+                    <section aria-label="Match and board details" className={`${PANEL} space-y-3 p-4`}>
+                        <div role="group" aria-label="Detail view" className="flex flex-wrap gap-2">
+                            {VIEWS.map(option => (
+                                <button key={option} type="button" aria-pressed={view === option} onClick={() => setView(option)}
+                                    className={`${BUTTON} aria-pressed:border-amber-400/50 aria-pressed:bg-amber-400/10 aria-pressed:text-amber-200`}>
+                                    {option}
+                                </button>
+                            ))}
+                        </div>
+                        {view === "Matches" ? (
+                            <div className="space-y-2">
+                                {matches.map(match => <MatchCard key={match.id} match={match} />)}
+                            </div>
+                        ) : (
+                            <UsageList view={view} rows={view === "Units" ? summary.units : view === "Traits" ? summary.traits : summary.items}
+                                games={summary.games} comparePlacement={summary.placement !== null} />
+                        )}
+                    </section>
+                </>
+            ) : (
+                <section className={`${PANEL} space-y-2 p-4`}>
+                    <h2 className="text-base font-semibold">{sample.matches.length ? "No matches in this selection" : "No readable matches loaded"}</h2>
+                    <p className="text-sm text-gray-400">{sample.matches.length ? "Try widening the filters to see more of the loaded sample." : "There is no match data to summarize for this sample."}</p>
+                    {sample.matches.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                            {filters.queue === "ranked" && <button type="button" className={BUTTON} onClick={() => setFilters(previous => ({ ...previous, queue: "all" }))}>Show all queues</button>}
+                            {(filters.set || filters.patch) && (
+                                <button type="button" className={BUTTON} onClick={() => setFilters(previous => ({ ...previous, set: "", patch: "" }))}>Clear set and patch</button>
+                            )}
+                        </div>
+                    )}
+                </section>
+            )}
+        </>
     );
 }
 
 function PlayerComponent() {
     const { name, tag } = Route.useParams();
     const { platform } = Route.useSearch();
-
-    const analyze = useAction(api.riot.getPlayerAnalysis);
-    const [data, setData] = useState<PlayerAnalysisResult | null>(null);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [count, setCount] = useState<5 | 10 | 20 | 50>(5);
-    const [tab, setTab] = useState<TabKey>("matches");
-    const [expandedMatch, setExpandedMatch] = useState<number | null>(null);
-
-    useEffect(() => {
-        let cancelled = false;
-        setLoading(true);
-        setData(null);
-        setError(null);
-        setExpandedMatch(null);
-
-        analyze({ gameName: decodeURIComponent(name), tagLine: decodeURIComponent(tag), platform, count })
-            .then(result => { if (!cancelled) setData(result); })
-            .catch((err: unknown) => { if (!cancelled) setError(err instanceof Error ? err.message : "An error occurred"); })
-            .finally(() => { if (!cancelled) setLoading(false); });
-
-        return () => { cancelled = true; };
-    }, [name, tag, platform, count, analyze]);
-
-    const tierColor = data?.rankedTFT ? (TIER_COLORS[data.rankedTFT.tier] ?? "text-gray-300") : "text-gray-500";
-    const maxPlacementCount = data ? Math.max(...data.placementDist.map(d => d.count), 1) : 1;
-    const topCarry = data?.topUnits[0];
-
     return (
-        <div className="min-h-screen bg-[#0a0a0f] text-gray-100 font-sans">
-            <div className="max-w-6xl mx-auto px-4 py-6">
-
-                {loading && (
-                    <div className="flex gap-5 animate-pulse">
-                        <div className="w-65 shrink-0 space-y-3">
-                            <div className="h-48 rounded-xl bg-white/5" />
-                            <div className="h-36 rounded-xl bg-white/5" />
-                        </div>
-                        <div className="flex-1 space-y-3">
-                            <div className="h-12 rounded-xl bg-white/5" />
-                            <div className="h-96 rounded-xl bg-white/5" />
-                        </div>
-                    </div>
-                )}
-
-                {error && (
-                    <div className="rounded-xl border border-red-500/30 bg-red-950/30 px-5 py-4 text-red-300">
-                        <span className="font-semibold">Error: </span>{error}
-                    </div>
-                )}
-
-                {data && (
-                    <div className="flex flex-col md:flex-row gap-5 items-start">
-
-                        {/* ── LEFT PANEL ── */}
-                        <div className="w-full md:w-65 shrink-0 space-y-3">
-
-                            {/* Avatar + rank */}
-                            <div className="rounded-xl border border-white/5 bg-[#12121a] overflow-hidden">
-                                <div className="relative">
-                                    <img
-                                        src={getSummonerIconUrl(data.summoner.profileIconId)}
-                                        alt="Summoner icon"
-                                        className="w-full aspect-square object-cover"
-                                    />
-                                    {data.rankedTFT && (
-                                        <div className="absolute bottom-0 left-0 right-0 bg-linear-to-t from-black/80 to-transparent px-3 pb-2 pt-6">
-                                            <span className={`text-xl font-black capitalize ${tierColor}`}>
-                                                {TIER_EMBLEM[data.rankedTFT.tier] ?? ""} {data.rankedTFT.tier.charAt(0) + data.rankedTFT.tier.slice(1).toLowerCase()} {data.rankedTFT.rank}
-                                            </span>
-                                        </div>
-                                    )}
-                                </div>
-                                <div className="px-4 pb-4 pt-3">
-                                    <div className="flex items-baseline gap-1.5 flex-wrap">
-                                        <span className="text-lg font-black text-white">{data.account.gameName}</span>
-                                        <span className="text-gray-500 text-xs">#{data.account.tagLine}</span>
-                                    </div>
-                                    <div className="text-[11px] text-gray-600 uppercase mt-0.5">{platform} · Lv.{data.summoner.summonerLevel}</div>
-                                    {data.rankedTFT ? (
-                                        <div className="mt-2 flex items-center gap-2 flex-wrap">
-                                            <span className="text-amber-400 font-bold">{data.rankedTFT.leaguePoints} LP</span>
-                                            <span className="text-gray-500 text-xs">{data.rankedTFT.wins}W / {data.rankedTFT.losses}L</span>
-                                        </div>
-                                    ) : (
-                                        <div className="mt-2 text-gray-500 text-sm">Unranked</div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* Overview stats */}
-                            <div className="rounded-xl border border-white/5 bg-[#12121a] px-4 py-4">
-                                <div className="text-[10px] text-gray-600 uppercase tracking-widest mb-3">Last {data.stats.games} Games</div>
-                                <div className="grid grid-cols-2 gap-x-4 gap-y-3">
-                                    {[
-                                        ["Avg Place", fmt(data.stats.avgPlacement)],
-                                        ["Top 4%", pct(data.stats.top4Rate)],
-                                        ["Top 4", data.stats.top4Count],
-                                        ["Win%", pct(data.stats.winRate)],
-                                        ["Wins", data.stats.winCount],
-                                        ["Games", data.stats.games],
-                                    ].map(([label, value]) => (
-                                        <div key={String(label)}>
-                                            <div className="text-[10px] text-gray-600 uppercase">{label}</div>
-                                            <div className="text-sm font-bold text-white mt-0.5">{value}</div>
-                                        </div>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Top carry */}
-                            {topCarry && (
-                                <div className="rounded-xl border border-white/5 bg-[#12121a] px-4 py-4">
-                                    <div className="text-[10px] text-gray-600 uppercase tracking-widest mb-3">Top Carry</div>
-                                    <div className="flex items-center gap-3">
-                                        <div className="relative shrink-0">
-                                            <img
-                                                src={getImageUrl(topCarry.iconPath)}
-                                                alt={topCarry.name ?? topCarry.id}
-                                                className="w-14 h-14 rounded-lg border-2 border-white/10 object-cover bg-white/5"
-                                                onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                                            />
-                                            <span className="absolute -bottom-1 -right-1 bg-[#0a0a0f] border border-amber-400/60 text-amber-300 text-[9px] font-bold px-1 rounded">
-                                                {"★".repeat(topCarry.maxTier)}
-                                            </span>
-                                        </div>
-                                        <div>
-                                            <div className="text-sm font-semibold text-white">{topCarry.name ?? topCarry.id.replace(/^tft\d+_/i, "")}</div>
-                                            <div className="text-xs text-gray-500 mt-0.5">{topCarry.count}× in {count} games</div>
-                                        </div>
-                                    </div>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* ── RIGHT PANEL ── */}
-                        <div className="flex-1 min-w-0 space-y-3">
-
-                            {/* Count selector */}
-                            <div className="flex items-center justify-between flex-wrap gap-2">
-                                <div className="text-sm text-gray-400">
-                                    Recent <span className="text-white font-bold">{data.recentPlacements.length}</span> ranked games
-                                </div>
-                                <div className="flex gap-1">
-                                    {([10, 20, 50] as Array<10 | 20 | 50>).map(n => (
-                                        <button
-                                            key={n}
-                                            onClick={() => setCount(n)}
-                                            className={`px-3 py-1 rounded text-xs font-semibold transition-all ${count === n ? "bg-amber-500 text-black" : "bg-white/5 text-gray-400 hover:bg-white/10 hover:text-white"}`}
-                                        >
-                                            {n}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
-
-                            {/* Tabs */}
-                            <div className="rounded-xl border border-white/5 bg-[#12121a] overflow-hidden">
-                                <div className="flex border-b border-white/5">
-                                    {(["matches", "stats", "units", "traits"] as Array<TabKey>).map(t => (
-                                        <button
-                                            key={t}
-                                            onClick={() => setTab(t)}
-                                            className={`px-5 py-3 text-xs font-semibold uppercase tracking-widest transition-all ${tab === t ? "text-amber-400 border-b-2 border-amber-400 -mb-px bg-amber-500/5" : "text-gray-500 hover:text-gray-300"}`}
-                                        >
-                                            {t}
-                                        </button>
-                                    ))}
-                                </div>
-
-                                <div className="p-4">
-
-                                    {/* MATCHES TAB */}
-                                    {tab === "matches" && (
-                                        <div className="space-y-1">
-                                            {data.matches.map((match, idx) => {
-                                                const isExpanded = expandedMatch === idx;
-                                                const p = match.player;
-                                                const activeTraits = [...p.traits]
-                                                    .filter(t => t.style >= 1)
-                                                    .sort((a, b) => b.style - a.style || b.numUnits - a.numUnits)
-                                                const sortedUnits = [...p.units].sort((a, b) => b.tier - a.tier || b.cost - a.cost);
-
-                                                return (
-                                                    <div key={idx}>
-                                                        {/* Match row */}
-                                                        <div
-                                                            onClick={() => setExpandedMatch(isExpanded ? null : idx)}
-                                                            className={`flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer transition-colors ${isExpanded ? "bg-white/8" : "hover:bg-white/5"}`}
-                                                        >
-                                                            {/* Placement */}
-                                                            <span className={`w-8 h-8 rounded flex items-center justify-center text-sm font-bold shrink-0 ${placementBadgeClass(p.placement)}`}>
-                                                                {p.placement}
-                                                            </span>
-
-                                                            {/* Stats */}
-                                                            <div className="w-28 shrink-0 text-xs font-mono tabular-nums">
-                                                                <div className="text-gray-400">{p.goldLeft}g · {p.damageDealt}dmg</div>
-                                                                <div className="text-gray-600">{formatRound(p.lastRound)} · {formatMatchDate(match.gameDateTime)}</div>
-                                                            </div>
-
-                                                            {/* Active traits */}
-                                                            <div className="flex gap-1 shrink-0">
-                                                                {activeTraits.map((trait, i) => (
-                                                                    <TraitIcon key={i} trait={trait} />
-                                                                ))}
-                                                            </div>
-
-                                                            {/* Units */}
-                                                            <div className="flex gap-1 flex-wrap flex-1 justify-end">
-                                                                {sortedUnits.map((unit, i) => (
-                                                                    <UnitIcon key={i} unit={unit} />
-                                                                ))}
-                                                            </div>
-
-                                                            {/* Expand arrow */}
-                                                            <span className={`text-gray-600 text-xs shrink-0 transition-transform ${isExpanded ? "rotate-90" : ""}`}>▶</span>
-                                                        </div>
-
-                                                        {/* Expanded: all 8 participants */}
-                                                        {isExpanded && (
-                                                            <div className="mx-2 mb-2 rounded-lg border border-white/5 bg-[#0d0d15] overflow-hidden divide-y divide-white/5">
-                                                                <div className="flex items-center gap-2 px-3 py-1.5 text-[10px] text-gray-700 uppercase tracking-widest font-semibold">
-                                                                    <span className="w-6 shrink-0">#</span>
-                                                                    <span className="w-12 shrink-0">Level</span>
-                                                                    <span className="w-12 shrink-0">Round</span>
-                                                                    <span className="w-24 shrink-0">Gold · Dmg</span>
-                                                                    <span className="w-28 shrink-0">Traits</span>
-                                                                    <span>Units</span>
-                                                                </div>
-                                                                {match.participants.map((pt, i) => (
-                                                                    <ParticipantRow key={i} pt={pt} isMe={pt.puuid === data.account.puuid} />
-                                                                ))}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
-
-                                    {/* STATS TAB */}
-                                    {tab === "stats" && (
-                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                                            <div>
-                                                <div className="text-[10px] text-gray-600 uppercase tracking-widest mb-3">Performance</div>
-                                                <table className="w-full text-sm">
-                                                    <tbody className="divide-y divide-white/5">
-                                                        {[
-                                                            ["Avg Placement", fmt(data.stats.avgPlacement)],
-                                                            ["Top 4%", pct(data.stats.top4Rate)],
-                                                            ["Win%", pct(data.stats.winRate)],
-                                                            ["Avg Level", fmt(data.stats.avgLevel, 1)],
-                                                            ["Avg Damage", Math.round(data.stats.avgDamage)],
-                                                            ["Avg Round Elim", fmt(data.stats.avgLastRound, 1)],
-                                                            ["Avg Star Level", fmt(data.stats.avgStarLevel, 2)],
-                                                            ["Avg Team Cost", fmt(data.stats.avgTeamCost, 1)],
-                                                        ].map(([label, value]) => (
-                                                            <tr key={String(label)}>
-                                                                <td className="py-2 text-gray-400">{label}</td>
-                                                                <td className="py-2 text-right font-semibold text-white">{value}</td>
-                                                            </tr>
-                                                        ))}
-                                                    </tbody>
-                                                </table>
-                                            </div>
-                                            <div>
-                                                <div className="text-[10px] text-gray-600 uppercase tracking-widest mb-3">Placement Distribution</div>
-                                                <div className="space-y-2">
-                                                    {data.placementDist.map(({ place, count: c }) => (
-                                                        <div key={place} className="flex items-center gap-3 text-sm">
-                                                            <span className="w-4 text-center text-gray-400 font-mono text-xs shrink-0">{place}</span>
-                                                            <div className="flex-1 bg-white/5 rounded-full h-3 overflow-hidden">
-                                                                <div
-                                                                    className={`h-full rounded-full transition-all ${placementBarClass(place)}`}
-                                                                    style={{ width: `${(c / maxPlacementCount) * 100}%` }}
-                                                                />
-                                                            </div>
-                                                            <span className="w-5 text-right text-gray-500 font-mono text-xs shrink-0">{c}</span>
-                                                        </div>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* UNITS TAB */}
-                                    {tab === "units" && (
-                                        <div>
-                                            <div className="text-[10px] text-gray-600 uppercase tracking-widest mb-4">Most Played Units</div>
-                                            <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-7 gap-3">
-                                                {data.topUnits.map(unit => (
-                                                    <div key={unit.id} className="flex flex-col items-center gap-1.5">
-                                                        <div className="relative">
-                                                            <img
-                                                                src={getImageUrl(unit.iconPath)}
-                                                                alt={unit.name ?? unit.id}
-                                                                className="w-14 h-14 rounded-lg border border-white/10 object-cover bg-white/5"
-                                                                onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                                                            />
-                                                            <span className="absolute -bottom-1 -right-1 bg-[#0a0a0f] border border-amber-400/60 text-amber-300 text-[9px] font-bold px-1 rounded">
-                                                                {"★".repeat(unit.maxTier)}
-                                                            </span>
-                                                        </div>
-                                                        <span className="text-[11px] text-gray-300 text-center leading-tight truncate w-full">
-                                                            {unit.name ?? unit.id.replace(/^tft\d+_/i, "")}
-                                                        </span>
-                                                        <span className="text-[10px] text-gray-600 font-mono">{unit.count}×</span>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                    {/* TRAITS TAB */}
-                                    {tab === "traits" && (
-                                        <div>
-                                            <div className="text-[10px] text-gray-600 uppercase tracking-widest mb-4">Most Played Traits</div>
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                                                {data.topTraits.map((trait, i) => (
-                                                    <div key={i} className="flex items-center gap-2 bg-white/5 rounded-lg px-3 py-2.5">
-                                                        {trait.iconPath && (
-                                                            <img
-                                                                src={getImageUrl(trait.iconPath)}
-                                                                alt={trait.displayName}
-                                                                className="w-6 h-6 object-contain shrink-0"
-                                                                onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                                                            />
-                                                        )}
-                                                        <div className="min-w-0 flex-1">
-                                                            <div className="text-sm text-gray-200 truncate">{trait.displayName}</div>
-                                                            <div className="text-xs text-gray-600 font-mono">{trait.count}×</div>
-                                                        </div>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                )}
+        <main className="min-h-screen bg-[#0a0a0f] px-3 py-6 text-gray-100 sm:px-4">
+            <div className="mx-auto max-w-5xl space-y-4">
+                <Link to="/stats" className="inline-block rounded py-1 text-sm font-semibold text-amber-300 hover:text-amber-200">← Player search</Link>
+                <ClientOnly fallback={<ProfileLoading name={name} tag={tag} />}>
+                    <ProfileDashboard key={JSON.stringify([name, tag, platform])} name={name} tag={tag} platform={platform} />
+                </ClientOnly>
+                <p className="px-1 text-xs leading-relaxed text-gray-400">
+                    Sources: <a href="https://developer.riotgames.com/apis#tft-match-v1" className="underline hover:text-gray-200">Riot’s TFT Match API</a> and set catalogs from <a href="https://www.communitydragon.org/" className="underline hover:text-gray-200">CommunityDragon</a>. Catalog entries may be missing for older sets; game patch is the version Riot reported. These are final boards, not turn-by-turn or augment histories, and the sample is not a lifetime record.
+                </p>
             </div>
-        </div>
+        </main>
     );
 }
