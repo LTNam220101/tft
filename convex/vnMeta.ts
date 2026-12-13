@@ -30,11 +30,12 @@ function configuredMode(): Mode {
 }
 
 function riotKey(mode: Visibility) {
-    const personal = process.env.RIOT_API_KEY
-    if (mode === 'private') return personal
-    // Never fall back to the personal key, even if an operator flips the mode first.
+    const profileKey = process.env.RIOT_API_KEY
+    const privateKey = process.env.TFT_VN_META_PRIVATE_RIOT_API_KEY
+    if (mode === 'private') return privateKey ?? profileKey
+    // Never publish using a credential configured for private collection.
     const approved = process.env.TFT_VN_META_PUBLIC_RIOT_API_KEY
-    return approved !== personal ? approved : undefined
+    return approved !== privateKey && approved !== profileKey ? approved : undefined
 }
 
 function servingMode(): Mode {
