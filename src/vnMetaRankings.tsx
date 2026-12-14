@@ -18,9 +18,20 @@ const SORTS = [
     { id: "win", label: "Win rate" },
     { id: "placement", label: "Avg. place" },
 ] as const;
-const SELECT = "mt-1 block w-full rounded-lg border border-white/15 bg-[#16161f] px-2.5 py-2 text-base text-gray-100 focus-visible:outline-2 focus-visible:outline-amber-400";
+const FIELD = "mt-1 block w-full min-w-0 rounded-md border border-white/15 bg-[#101018] px-2 py-1.5 text-base text-gray-100 focus-visible:outline-2 focus-visible:outline-amber-400 sm:text-sm";
 const COUNT = new Intl.NumberFormat("en");
 const PAGE_SIZE = 25;
+const MIN_SAMPLE = 20;
+const ROW = "gap-2 px-2.5 sm:px-3 md:grid-cols-[minmax(0,1fr)_minmax(22rem,1fr)] md:items-center md:gap-4";
+const METRIC_GRID = "grid grid-cols-5 gap-x-1 text-right sm:gap-x-3";
+const METRICS = [
+    { label: "Pick rate", short: "Pick", value: (row: MetaRow, boards: number) => percent(row.games, boards) },
+    { label: "Top 4 rate", short: "Top 4", value: (row: MetaRow) => percent(row.top4, row.games) },
+    { label: "Win rate", short: "Win", value: (row: MetaRow) => percent(row.wins, row.games) },
+    { label: "Avg. place", short: "Avg.", value: (row: MetaRow) => (row.placementSum / row.games).toFixed(2) },
+    { label: "Sampled boards", short: "Boards", value: (row: MetaRow) => COUNT.format(row.games), count: true },
+] as const;
+const EMPTY_ROWS: ReadonlyArray<MetaRow> = [];
 
 type View = (typeof VIEWS)[number]["id"];
 type Sort = (typeof SORTS)[number]["id"];
@@ -68,93 +79,93 @@ function percent(count: number, total: number) {
     return `${(100 * count / total).toFixed(1)}%`;
 }
 
-function Icon({ name, path, small = false }: { name: string; path?: string; small?: boolean }) {
-    return <span aria-hidden="true" className={`${small ? "size-5 text-[10px]" : "size-9 text-sm"} relative inline-grid shrink-0 place-items-center overflow-hidden rounded-md border border-white/15 bg-[#252534] font-bold text-gray-300`}>
+function Icon({ name, path, portrait = false }: { name: string; path?: string; portrait?: boolean }) {
+    return <span aria-hidden="true" className={`${portrait ? "size-7 text-xs" : "size-8 text-sm"} relative inline-grid shrink-0 place-items-center overflow-hidden rounded border border-white/15 bg-[#252534] font-bold text-gray-300`}>
         {name.charAt(0)}
-        {path && <img key={path} src={getImageUrl(path)} alt="" loading="lazy" className="absolute inset-0 size-full bg-[#252534] object-contain" onError={event => { event.currentTarget.hidden = true; }} />}
+        {path && <img key={path} src={getImageUrl(path)} alt="" loading="lazy" className={`absolute inset-0 size-full bg-[#252534] ${portrait ? "object-cover" : "object-contain"}`} onError={event => { event.currentTarget.hidden = true; }} />}
     </span>;
 }
 
-function CatalogChips({ label, ids, catalog }: { label: string; ids: ReadonlyArray<string>; catalog: CatalogIndex }) {
-    return <div className="mt-2 flex flex-wrap items-center gap-1.5">
-        <span className="text-xs font-semibold text-gray-400">{label}</span>
-        <ul className="flex flex-wrap gap-1" aria-label={label}>
-            {ids.map(id => {
-                const asset = catalog.get(id);
-                const name = asset?.name || id;
-                return <li key={id} title={id} className="flex min-w-0 items-center gap-1 rounded-md bg-white/5 p-0.5 pr-1.5 text-xs text-gray-200">
-                    <Icon name={name} path={asset?.iconPath} small /><span className="wrap-anywhere">{name}</span>
-                </li>;
-            })}
-        </ul>
-    </div>;
+function compTitle(row: MetaRow, champions: CatalogIndex, traits: CatalogIndex) {
+    const names = (row.traitIds ?? []).map(id => traits.get(id)?.name || id);
+    const separator = row.id.indexOf(":");
+    if (separator >= 0) {
+        const unit = row.id.slice(separator + 1);
+        names.push(champions.get(unit)?.name || unit);
+    }
+    return names.join(" · ") || "Observed comp";
 }
 
-function CompRow({ row, champions, traits }: { row: MetaRow; champions: CatalogIndex; traits: CatalogIndex }) {
-    const traitIds = row.traitIds ?? [];
-    const coreUnits = row.coreUnits ?? [];
-    const carryIndex = row.id.indexOf(":");
-    const carry = carryIndex < 0 ? undefined : row.id.slice(carryIndex + 1);
-    const traitNames = traitIds.map(id => traits.get(id)?.name || id);
-    if (carry) traitNames.push(champions.get(carry)?.name || carry);
-    return <div className="min-w-0">
-        <h3 className="font-semibold wrap-anywhere">{traitNames.join(" · ") || "Observed comp"}</h3>
-        {coreUnits.length > 0 && <CatalogChips label="Suggested core" ids={coreUnits} catalog={champions} />}
-        {traitIds.length > 0 && <CatalogChips label="Signature traits" ids={traitIds} catalog={traits} />}
-    </div>;
+function CorePortraits({ ids, champions }: { ids: ReadonlyArray<string>; champions: CatalogIndex }) {
+    return <ul role="list" className="mt-1.5 flex flex-wrap gap-1" aria-label="Recurring core units">
+        {ids.map(id => {
+            const asset = champions.get(id);
+            const name = asset?.name || id;
+            return <li key={id} title={name} className="flex">
+                <Icon name={name} path={asset?.iconPath} portrait />
+                <span className="sr-only">{name}</span>
+            </li>;
+        })}
+    </ul>;
 }
 
-function EntityRow({ id, asset }: { id: string; asset?: CatalogEntry }) {
-    const name = asset?.name || id;
-    return <div className="flex min-w-0 items-center gap-2" title={id}>
-        <Icon name={name} path={asset?.iconPath} />
-        <h3 className="font-semibold wrap-anywhere">{name}</h3>
-    </div>;
+function RankingMetrics({ row, boards }: { row: MetaRow; boards: number }) {
+    return <dl className={METRIC_GRID}>
+        {METRICS.map(metric => {
+            const small = "count" in metric && row.games < MIN_SAMPLE;
+            return <div key={metric.label}>
+                <dt className="text-[11px] text-gray-400 md:sr-only">
+                    <span aria-hidden="true">{metric.short}</span>
+                    <span className="sr-only">{metric.label}</span>
+                </dt>
+                <dd className={`text-xs font-semibold tabular-nums sm:text-sm ${small ? "text-amber-200" : "text-gray-100"}`}>
+                    {metric.value(row, boards)}
+                    {small && <><span aria-hidden="true">*</span><span className="sr-only"> (small sample)</span></>}
+                </dd>
+            </div>;
+        })}
+    </dl>;
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
-    return <div>
-        <dt className="text-gray-400">{label}</dt>
-        <dd className="mt-0.5 text-sm font-semibold tabular-nums text-gray-100">{value}</dd>
-    </div>;
-}
-
-function RankingList({ view, ranked, boards, champions, traits, findItem }: {
+function RankingList({ view, ranked, boards, champions, traits, getAsset }: {
     view: View;
     ranked: ReadonlyArray<MetaRow>;
     boards: number;
     champions: CatalogIndex;
     traits: CatalogIndex;
-    findItem: (id: string) => CatalogEntry | undefined;
+    getAsset: (id: string) => CatalogEntry | undefined;
 }) {
     const [shown, setShown] = useState(PAGE_SIZE);
-    const catalog = view === "traits" ? traits : champions;
     return <>
-        <ol className="space-y-2" aria-label="Ranked sample results">
-            {ranked.slice(0, shown).map((row, index) => (
-                <li key={row.id} className="grid gap-3 rounded-xl border border-white/10 bg-[#16161f] p-3 sm:px-4 md:grid-cols-[minmax(0,1fr)_minmax(22rem,1fr)] md:items-center">
-                    <div className="flex min-w-0 items-start gap-2.5">
-                        <span className="min-w-8 self-start rounded-md bg-white/5 px-1.5 py-1 text-center text-xs font-bold tabular-nums text-amber-200"><span className="sr-only">Rank </span>#{index + 1}</span>
-                        {view === "comps" ? <CompRow row={row} champions={champions} traits={traits} /> : <EntityRow id={row.id} asset={view === "items" ? findItem(row.id) : catalog.get(row.id)} />}
-                    </div>
-                    <dl className="grid grid-cols-3 gap-x-3 gap-y-2 border-t border-white/10 pt-3 text-xs sm:grid-cols-5 md:border-t-0 md:pt-0">
-                        <Metric label="Pick rate" value={percent(row.games, boards)} />
-                        <Metric label="Top 4 rate" value={percent(row.top4, row.games)} />
-                        <Metric label="Win rate" value={percent(row.wins, row.games)} />
-                        <Metric label="Avg. place" value={(row.placementSum / row.games).toFixed(2)} />
-                        <div>
-                            <dt className="text-gray-400">Sampled boards</dt>
-                            <dd className="mt-0.5 text-sm font-semibold tabular-nums">{COUNT.format(row.games)}</dd>
-                            {row.games < 20 && <dd className="text-amber-200">Small sample</dd>}
+        <div className="rounded-lg border border-white/10 bg-[#16161f]">
+            <div aria-hidden="true" className={`${ROW} hidden border-b border-white/10 bg-white/[0.03] py-2 text-xs font-semibold text-gray-400 md:grid`}>
+                <span className="pl-8">{VIEWS.find(tab => tab.id === view)?.label}</span>
+                <div className={METRIC_GRID}>
+                    {METRICS.map(metric => <span key={metric.label}>{"count" in metric ? metric.short : metric.label}</span>)}
+                </div>
+            </div>
+            <ol role="list" className="divide-y divide-white/10" aria-label="Ranked sample results">
+                {ranked.slice(0, shown).map((row, index) => {
+                    const asset = view === "comps" ? undefined : getAsset(row.id);
+                    const title = view === "comps" ? compTitle(row, champions, traits) : asset?.name || row.id;
+                    return <li key={row.id} className={`${ROW} grid py-2.5 hover:bg-white/[0.03]`}>
+                        <div className="flex min-w-0 items-center gap-2">
+                            <span aria-hidden="true" className="w-6 shrink-0 text-center text-xs font-semibold tabular-nums text-gray-400">{index + 1}</span>
+                            {view !== "comps" && <Icon name={title} path={asset?.iconPath} />}
+                            <div className="min-w-0">
+                                <h3 className="text-sm font-semibold wrap-anywhere">{title}</h3>
+                                {view === "comps" && !!row.coreUnits?.length && <CorePortraits ids={row.coreUnits} champions={champions} />}
+                            </div>
                         </div>
-                    </dl>
-                </li>
-            ))}
-        </ol>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-gray-400">
-            <p>Showing {COUNT.format(Math.min(shown, ranked.length))} of {COUNT.format(ranked.length)}</p>
+                        <RankingMetrics row={row} boards={boards} />
+                    </li>;
+                })}
+            </ol>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400">
+            <p role="status">Showing {COUNT.format(Math.min(shown, ranked.length))} of {COUNT.format(ranked.length)}</p>
             {shown < ranked.length && <button type="button" onClick={() => setShown(count => count + PAGE_SIZE)}
-                className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-gray-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-300">Show more</button>}
+                className="rounded-md border border-white/15 px-3 py-1.5 text-sm font-semibold text-gray-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-300">Show more</button>}
         </div>
     </>;
 }
@@ -163,6 +174,7 @@ export function VnMetaRankings({ snapshot }: { snapshot?: MetaSnapshot | null })
     const [view, setView] = useState<View>("comps");
     const [sort, setSort] = useState<Sort>("pick");
     const [ascending, setAscending] = useState(false);
+    const [search, setSearch] = useState("");
     const shownRows = snapshot?.[view];
     const args = snapshot && shownRows?.length ? { setKey: snapshot.setKey } : "skip" as const;
     const needsChampions = view === "comps" || view === "units";
@@ -173,7 +185,15 @@ export function VnMetaRankings({ snapshot }: { snapshot?: MetaSnapshot | null })
     const championById = useMemo(() => indexCatalog(champions), [champions]);
     const traitById = useMemo(() => indexCatalog(traits), [traits]);
     const findItem = useMemo(() => makeItemLookup(items), [items]);
-    const ranked = useMemo(() => shownRows?.length ? [...shownRows].sort((a, b) => compareRows(a, b, sort, ascending)) : [], [shownRows, sort, ascending]);
+    const entityCatalog = view === "traits" ? traitById : championById;
+    const getAsset = view === "items" ? findItem : (id: string) => entityCatalog.get(id);
+    const ranked = useMemo(() => shownRows?.length ? [...shownRows].sort((a, b) => compareRows(a, b, sort, ascending)) : EMPTY_ROWS, [shownRows, sort, ascending]);
+    const term = search.trim().toLowerCase();
+    const filtered = term ? ranked.filter(row => {
+        if (view !== "comps") return (getAsset(row.id)?.name || row.id).toLowerCase().includes(term);
+        return compTitle(row, championById, traitById).toLowerCase().includes(term) ||
+            row.coreUnits?.some(id => (championById.get(id)?.name || id).toLowerCase().includes(term));
+    }) : ranked;
     const loadingCatalog = (needsChampions && champions === undefined) || (needsTraits && traits === undefined) || (view === "items" && items === undefined);
 
     function handleTabKeys(event: KeyboardEvent<HTMLDivElement>) {
@@ -192,50 +212,54 @@ export function VnMetaRankings({ snapshot }: { snapshot?: MetaSnapshot | null })
     }
 
     if (!snapshot?.boards) return null;
-    return <section aria-labelledby="vn-rankings-title" className="space-y-3">
-        <h2 id="vn-rankings-title" className="text-xl font-bold">Sample rankings</h2>
-        <div className="flex flex-wrap items-end justify-between gap-3">
-            <div role="tablist" aria-label="Ranking views" onKeyDown={handleTabKeys} className="flex flex-wrap gap-1 rounded-lg bg-[#16161f] p-1">
-                {VIEWS.map(tab => <button key={tab.id} type="button" role="tab" id={`vn-meta-tab-${tab.id}`}
-                    aria-selected={view === tab.id} aria-controls={`vn-meta-panel-${tab.id}`} tabIndex={view === tab.id ? 0 : -1} onClick={() => setView(tab.id)}
-                    className="rounded-md px-2.5 py-2 text-sm font-semibold text-gray-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-300 aria-selected:bg-amber-400 aria-selected:text-gray-950 aria-selected:focus-visible:outline-white sm:px-3">
-                    {tab.label}
-                </button>)}
-            </div>
-            <div className="flex flex-wrap items-end gap-2">
-                <label className="text-xs font-semibold text-gray-300">
-                    Sort by
-                    <select name="sort" className={SELECT} value={sort} onChange={event => {
-                        const selected = SORTS.find(option => option.id === event.currentTarget.value);
-                        if (selected) {
-                            setSort(selected.id);
-                            setAscending(selected.id === "placement");
-                        }
-                    }}>
-                        {SORTS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
-                    </select>
-                </label>
-                <label className="text-xs font-semibold text-gray-300">
-                    Sort order
-                    <select name="order" className={SELECT} value={ascending ? "asc" : "desc"} onChange={event => setAscending(event.currentTarget.value === "asc")}>
-                        <option value="desc">High to low</option>
-                        <option value="asc">Low to high</option>
-                    </select>
-                </label>
-            </div>
+    return <section aria-labelledby="vn-rankings-title" className="space-y-2">
+        <h2 id="vn-rankings-title" className="sr-only">Sample rankings</h2>
+        <div role="tablist" aria-label="Ranking views" onKeyDown={handleTabKeys} className="grid grid-cols-4 gap-1 rounded-lg border border-white/10 bg-[#16161f] p-1 sm:flex">
+            {VIEWS.map(tab => <button key={tab.id} type="button" role="tab" id={`vn-meta-tab-${tab.id}`}
+                aria-selected={view === tab.id} aria-controls={`vn-meta-panel-${tab.id}`} tabIndex={view === tab.id ? 0 : -1} onClick={() => setView(tab.id)}
+                className="rounded-md px-2 py-2 text-sm font-bold text-gray-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-300 aria-selected:bg-amber-400 aria-selected:text-gray-950 aria-selected:hover:bg-amber-300 aria-selected:focus-visible:outline-white sm:px-6">
+                {tab.label}
+            </button>)}
         </div>
-        <p className="text-xs leading-relaxed text-gray-400">Lists show the most frequently observed entries. Pick rate is the share of sampled final boards containing the entry. Top 4, win rate, and average place are calculated only over boards with that entry. Rankings based on fewer than 20 boards are marked as small samples.</p>
-        {VIEWS.map(tab => <section key={tab.id} role="tabpanel" id={`vn-meta-panel-${tab.id}`} aria-labelledby={`vn-meta-tab-${tab.id}`} tabIndex={0} hidden={view !== tab.id}
-            className="rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">
-            {view === tab.id && (
-                ranked.length === 0 ? <p role="status" className="rounded-xl border border-white/10 bg-[#16161f] p-4 text-sm text-gray-300">No {tab.label.toLowerCase()} could be ranked in this sample.</p>
-                    : loadingCatalog ? <p role="status" className="rounded-xl border border-white/10 bg-[#16161f] p-4 text-sm text-gray-300">Loading set names and icons…</p>
-                    : <>
-                        {view === "comps" && <p className="mb-3 text-xs leading-relaxed text-gray-400">Comps are grouped by signature traits, or by a primary trait and a key equipped unit. Some boards don’t fit either pattern. Suggested cores show recurring units from sampled final boards, not complete lineups or positioning.</p>}
-                        <RankingList key={`${snapshot.setKey}:${snapshot.window}:${snapshot.cohort}:${view}:${sort}:${ascending}`} view={view} ranked={ranked} boards={snapshot.boards}
-                            champions={championById} traits={traitById} findItem={findItem} />
-                    </>
-            )}
+        {VIEWS.map(tab => <section key={tab.id} role="tabpanel" id={`vn-meta-panel-${tab.id}`} aria-labelledby={`vn-meta-tab-${tab.id}`} hidden={view !== tab.id}>
+            {view === tab.id && <div className="space-y-2">
+                <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_9rem]">
+                    <label className="col-span-2 min-w-0 text-xs font-semibold text-gray-400 sm:col-span-1">
+                        Search {tab.label.toLowerCase()}
+                        <input type="search" name="rankingSearch" className={FIELD} value={search}
+                            placeholder={view === "comps" ? "Comp name or core unit" : "Search by name"}
+                            onChange={event => setSearch(event.currentTarget.value)} />
+                    </label>
+                    <label className="min-w-0 text-xs font-semibold text-gray-400">
+                        Sort by
+                        <select name="sort" className={FIELD} value={sort} onChange={event => {
+                            const selected = SORTS.find(option => option.id === event.currentTarget.value);
+                            if (selected) {
+                                setSort(selected.id);
+                                setAscending(selected.id === "placement");
+                            }
+                        }}>
+                            {SORTS.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
+                        </select>
+                    </label>
+                    <label className="min-w-0 text-xs font-semibold text-gray-400">
+                        Sort order
+                        <select name="order" className={FIELD} value={ascending ? "asc" : "desc"} onChange={event => setAscending(event.currentTarget.value === "asc")}>
+                            <option value="desc">High to low</option>
+                            <option value="asc">Low to high</option>
+                        </select>
+                    </label>
+                </div>
+                {ranked.length === 0 ? <p role="status" className="rounded-lg border border-white/10 bg-[#16161f] p-3 text-sm text-gray-300">No {tab.label.toLowerCase()} could be ranked in this sample.</p>
+                    : loadingCatalog ? <p role="status" className="rounded-lg border border-white/10 bg-[#16161f] p-3 text-sm text-gray-300">Loading set names and icons…</p>
+                    : filtered.length === 0 ? <p role="status" className="rounded-lg border border-white/10 bg-[#16161f] p-3 text-sm text-gray-300">No {tab.label.toLowerCase()} match this search.</p>
+                    : <RankingList key={`${snapshot.setKey}:${snapshot.window}:${snapshot.cohort}:${view}:${sort}:${ascending}:${term}`}
+                        view={view} ranked={filtered} boards={snapshot.boards} champions={championById} traits={traitById} getAsset={getAsset} />}
+                <p className="text-xs leading-relaxed text-gray-400">
+                    Lists contain the most frequently observed entries. Pick rate is the share of all sampled final boards with the entry. Top 4, win rate, and average place use only boards with the entry. <span className="text-amber-200">*</span> Fewer than {MIN_SAMPLE} boards.
+                </p>
+                {view === "comps" && <p className="text-xs leading-relaxed text-gray-400">Comps are grouped by signature traits, or by a primary trait and a key equipped unit. Some boards don’t fit either pattern. Core portraits show recurring units from sampled final boards, not complete lineups or positioning.</p>}
+            </div>}
         </section>)}
     </section>;
 }

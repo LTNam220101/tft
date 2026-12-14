@@ -1,10 +1,10 @@
 import type { MatchEntry, PlayerAnalysisResult } from "../convex/riot";
 
 const NORMAL_QUEUE = 1090;
-const RANKED_QUEUE = 1100;
+export const RANKED_QUEUE = 1100;
 const QUEUE_NAMES: Partial<Record<number, string>> = {
-    1090: "Normal",
-    1100: "Ranked",
+    [NORMAL_QUEUE]: "Normal",
+    [RANKED_QUEUE]: "Ranked",
     1110: "Tutorial",
     1111: "TFT test",
     1130: "Hyper Roll",
@@ -32,7 +32,7 @@ export function catalogLabel(id: string, name?: string) {
 }
 
 export interface MatchFilters {
-    queue: "ranked" | "all";
+    queue: number | null | "all";
     set: string;
     patch: string;
 }
@@ -41,6 +41,7 @@ export function mergeMatchPages(pages: ReadonlyArray<PlayerAnalysisResult>) {
     const ids = new Set<string>();
     const sets = new Set<string | null>();
     const patches = new Set<string | null>();
+    const queues = new Set<number | null>();
     const matches: Array<MatchEntry> = [];
     let skipped = 0;
     for (const page of pages) {
@@ -50,12 +51,16 @@ export function mergeMatchPages(pages: ReadonlyArray<PlayerAnalysisResult>) {
             ids.add(match.id);
             sets.add(match.setKey);
             patches.add(match.patch);
+            queues.add(match.queueId);
             matches.push(match);
         }
     }
     const sortMetadata = (values: Set<string | null>) => [...values].sort((a, b) =>
         a === null ? 1 : b === null ? -1 : b.localeCompare(a, "en", { numeric: true }));
-    return { matches, skipped, sets: sortMetadata(sets), patches: sortMetadata(patches) };
+    return {
+        matches, skipped, sets: sortMetadata(sets), patches: sortMetadata(patches),
+        queues: [...queues].sort((a, b) => (a ?? Infinity) - (b ?? Infinity)),
+    };
 }
 
 export const metadataValue = (value: string | null) => value ?? "unknown";
@@ -63,7 +68,7 @@ export const metadataValue = (value: string | null) => value ?? "unknown";
 export function filterMatches(matches: Array<MatchEntry>, filters: MatchFilters) {
     if (filters.queue === "all" && !filters.set && !filters.patch) return matches;
     return matches.filter(match =>
-        (filters.queue === "all" || match.queueId === RANKED_QUEUE) &&
+        (filters.queue === "all" || match.queueId === filters.queue) &&
         (!filters.set || filters.set === metadataValue(match.setKey)) &&
         (!filters.patch || filters.patch === metadataValue(match.patch)));
 }
