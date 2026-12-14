@@ -1,3 +1,6 @@
+import { recordScore } from './optimizerSetBonuses'
+import type { ScoreLine } from './optimizerSetBonuses'
+
 export type ChampionRole = 'tank' | 'bruiser' | 'carry' | 'support'
 
 export type DetailedChampionRole =
@@ -809,34 +812,12 @@ export function isFrontlineRole(role: ChampionRole): boolean {
   return role === 'tank' || role === 'bruiser'
 }
 
-/** Counts active defensive trait thresholds (e.g. Vanguard, Brawler, Juggernaut). */
-export function countActiveDefensiveTraits(
-  rawTraitCounts: Record<string, number>,
-  traitMap: Map<string, any>,
-): number {
-  let count = 0
-  for (const [traitId, traitCount] of Object.entries(rawTraitCounts)) {
-    const traitDef = traitMap.get(traitId)
-    if (!traitDef || !traitDef.effects) continue
-    const activeMilestones = traitDef.effects.filter(
-      (eff: any) => traitCount >= eff.min_units,
-    )
-    if (activeMilestones.length > 0) {
-      const traitName = (traitDef.name ?? '').toLowerCase()
-      if (DEFENSIVE_KEYWORDS.some((kw) => traitName.includes(kw))) {
-        count++
-      }
-    }
-  }
-  return count
-}
-
-/** Evaluates board composition balance (frontline vs carry ratio, tank item holders, defensive synergies). */
+/** Role labels are estimates; use them as a small nudge, not a requirement for a viable board. */
 export function evaluateTeamCompositionBalance(
   team: Array<any>,
   currentSize: number,
   targetTeamSize: number,
-  activeDefensiveTraitsCount: number,
+  lines?: Array<ScoreLine>,
 ): CompositionBalance {
   let tankCount = 0
   let bruiserCount = 0
@@ -844,17 +825,16 @@ export function evaluateTeamCompositionBalance(
   let adCarryCount = 0
   let apCarryCount = 0
   let supportCount = 0
-  let highCostTankCount = 0
-  let highCostCarryCount = 0
+  let offTankCount = 0
 
   for (const c of team) {
     const detailedRole = getChampionDetailedRole(c)
-    const cost = (c.cost ?? 1) as number
 
-    // Rule: Dàn tank CHỈ tính những tướng có role main_tank
     if (detailedRole === 'main_tank') {
       tankCount += 1
-      if (cost >= 4) highCostTankCount += 1
+    } else if (detailedRole === 'off_tank') {
+      offTankCount += 1
+      supportCount += 1
     } else if (detailedRole === 'ad_bruiser' || detailedRole === 'ap_bruiser') {
       bruiserCount += 1
     } else if (
@@ -864,7 +844,6 @@ export function evaluateTeamCompositionBalance(
     ) {
       carryCount += 1
       adCarryCount += 1
-      if (cost >= 4) highCostCarryCount += 1
     } else if (
       detailedRole === 'ap_burst_caster' ||
       detailedRole === 'ap_sustained_carry' ||
@@ -872,10 +851,8 @@ export function evaluateTeamCompositionBalance(
     ) {
       carryCount += 1
       apCarryCount += 1
-      if (cost >= 4) highCostCarryCount += 1
     } else if (detailedRole === 'hybrid_carry') {
       carryCount += 1
-      if (cost >= 4) highCostCarryCount += 1
     } else {
       supportCount += 1
     }
@@ -889,85 +866,27 @@ export function evaluateTeamCompositionBalance(
     else damageFocus = 'ad' // fallback for pure hybrid
   }
 
-  // Dàn tank chính là nòng cốt (1.0), Đấu sĩ hỗ trợ che chắn (0.4)
-  const frontlineScore = tankCount * 1.0 + bruiserCount * 0.4
+  const frontlineScore = tankCount + offTankCount * 0.75 + bruiserCount * 0.4
+  const lightFrontline = frontlineScore < 1
+  const noDamageRole = carryCount === 0 && bruiserCount === 0
   let scoreDelta = 0
 
+  // Balance is bounded to [-8, +5] on full boards. Traits and champion costs
+  // are scored separately: do not count defensive traits or high-cost units twice.
   if (currentSize >= 5) {
-    if (currentSize === targetTeamSize) {
-      // 1. Dàn tank (chỉ tính main_tank)
-      if (tankCount === 0) {
-        scoreDelta -= 80 // Lỗi nặng: không có tướng main_tank nào
-      } else if (tankCount >= 2 && tankCount <= 3) {
-        scoreDelta += 25 // Dàn tank lý tưởng (2-3 main_tank)
-      } else if (tankCount > 4) {
-        scoreDelta -= 35 // Quá nhiều tank, thiếu sát thương
-      }
+    if (frontlineScore >= 2) scoreDelta += recordScore(lines, 'Frontline coverage (including bruisers)', 3)
+    else if (lightFrontline && currentSize === targetTeamSize) scoreDelta += recordScore(lines, 'Light estimated frontline', -4)
 
-      // 2. Tuyến đầu tổng thể (Frontline Score)
-      if (frontlineScore < 1.0) {
-        scoreDelta -= 70 // Tuyến đầu quá mỏng
-      } else if (frontlineScore >= 2.0 && frontlineScore <= 4.0) {
-        scoreDelta += 15 // Tuyến trước vững chắc
-      }
-
-      // 3. Active defensive trait synergy
-      if (activeDefensiveTraitsCount >= 1) {
-        scoreDelta += 15 * Math.min(activeDefensiveTraitsCount, 2)
-      } else {
-        scoreDelta -= 25 // Zero defensive trait synergy
-      }
-
-      // 4. Carry count evaluation
-      if (carryCount === 0) {
-        scoreDelta -= 90 // No damage dealers
-      } else if (carryCount >= targetTeamSize - 1) {
-        scoreDelta -= 70 // 7 carries: glass cannon that shatters instantly
-      } else if (carryCount >= targetTeamSize - 2) {
-        scoreDelta -= 35 // 6 carries: too squishy
-      } else if (carryCount >= 2 && carryCount <= 4) {
-        scoreDelta += 20 // Ideal carry core
-      }
-
-      // 5. Carry Damage Type Consistency:
-      // "dàn carry có cùng loại sát thương (cùng là AD hoặc cùng là AP) được ưu tiên hơn"
-      if (carryCount >= 2) {
-        if (damageFocus === 'ad' || damageFocus === 'ap') {
-          scoreDelta += 35 // Ưu tiên cao: thuần AD hoặc thuần AP đồng bộ trang bị & buff
-        } else if (damageFocus === 'mixed') {
-          scoreDelta -= 25 // Phạt khi phân tán sát thương 50/50
-        }
-      } else if (carryCount === 1) {
-        scoreDelta += 10
-      }
-
-      // 6. Item holder quality (presence of 4-cost or 5-cost main_tank anchors)
-      if (highCostTankCount > 0) scoreDelta += 10
-      if (highCostCarryCount > 0) scoreDelta += 10
-    } else {
-      // Intermediate beam step guidance
-      const tankRatio = tankCount / currentSize
-      if (currentSize >= 6 && tankCount === 0) {
-        scoreDelta -= 30
-      } else if (tankRatio >= 0.25 && tankRatio <= 0.5) {
-        scoreDelta += 10
-      }
-
-      // Khuyến khích beam search ưu tiên chọn carry cùng loại sát thương với carry đã có
-      if (adCarryCount > 0 && apCarryCount > 0) {
-        scoreDelta -= 15
-      } else if (carryCount >= 2 && (damageFocus === 'ad' || damageFocus === 'ap')) {
-        scoreDelta += 20
-      }
-    }
+    if (carryCount > 0) scoreDelta += recordScore(lines, 'Carry coverage', 2)
+    else if (noDamageRole && currentSize === targetTeamSize) scoreDelta += recordScore(lines, 'No estimated carry or bruiser', -4)
   }
 
   let status: CompositionBalanceStatus = 'balanced'
-  if (tankCount === 0) {
+  if (lightFrontline) {
     status = 'critically_low_frontline'
-  } else if (tankCount < (targetTeamSize >= 8 ? 2 : 1)) {
+  } else if (frontlineScore < 2) {
     status = 'low_frontline'
-  } else if (carryCount === 0) {
+  } else if (noDamageRole) {
     status = 'low_damage'
   } else if (carryCount >= targetTeamSize - 1) {
     status = 'too_many_carries'
@@ -977,7 +896,7 @@ export function evaluateTeamCompositionBalance(
     scoreDelta,
     tankCount,
     bruiserCount,
-    frontlineCount: tankCount, // Dàn tank chỉ tính những con có role main_tank
+    frontlineCount: tankCount + offTankCount + bruiserCount,
     frontlineScore,
     carryCount,
     adCarryCount,

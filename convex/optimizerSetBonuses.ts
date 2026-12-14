@@ -3,12 +3,37 @@
  * Add a branch in `setSpecificTeamScoreDelta` when a new TFT set needs custom rules.
  */
 
+export type ScoreLine = { label: string; points: number };
+
+/**
+ * In breakdowns, report only changes that contribute to the score.
+ * Omit the output array during beam search to avoid collecting explanations for discarded boards.
+ */
+export function recordScore(lines: Array<ScoreLine> | undefined, label: string, points: number) {
+    if (lines && points !== 0) lines.push({ label, points });
+    return points;
+}
+
+/** Penalize expensive shop units on early boards, not champions obtainable by an eligible unlock quest. */
+export function highCostUnitPenalty(champion: {
+    cost?: number;
+    unlock?: { level?: number; conditions: ReadonlyArray<string> };
+}, teamLevel: number): number {
+    const { cost = 0, unlock } = champion;
+    const penalty = teamLevel === 7 ? (cost >= 5 ? -50 : cost === 4 ? -16 : 0)
+        : teamLevel === 8 && cost >= 5 ? -25 : 0;
+    if (penalty && (cost === 4 || cost === 5) &&
+        unlock?.conditions.length && (unlock.level ?? 0) <= teamLevel) return 0;
+    return penalty;
+}
+
 /** Generic trait synergy score (same rules as `calculateTeamScoreFromCounts` main loop). */
 export function scoreCoreTraitContribution(
     rawTraitCounts: Record<string, number>,
     traitMap: Map<string, any>,
     mode: "wide" | "deep" | "bronze",
     emblemCounts: Record<string, number>,
+    lines?: Array<ScoreLine>,
 ): number {
     let totalScore = 0;
     for (const [traitId, count] of Object.entries(rawTraitCounts)) {
@@ -16,41 +41,29 @@ export function scoreCoreTraitContribution(
         if (!traitDef || !traitDef.effects) continue;
 
         const activeEffects = traitDef.effects.filter((eff: any) => count >= eff.min_units);
+        const hasEmblem = Boolean(emblemCounts[traitId]);
+        let points: number;
+        if (activeEffects.length === 0) {
+            if (!hasEmblem) continue;
+            points = -100;
+        } else if (mode === "wide") {
+            points = 5;
+        } else if (mode === "bronze") {
+            points = traitDef.unique ? 5 : activeEffects.length === 1 ? (hasEmblem ? 25 : 20) : -10 * (activeEffects.length - 1);
+        } else if (traitDef.unique) {
+            points = 1;
+        } else {
+            const threshold = activeEffects[activeEffects.length - 1].min_units;
+            points = hasEmblem ? threshold * threshold * threshold : threshold * threshold;
+        }
 
-        if (activeEffects.length > 0) {
-            if (mode === "wide") {
-                if (traitDef.unique) {
-                    totalScore += 5;
-                } else {
-                    totalScore += 5;
-                }
-            } else if (mode === "bronze") {
-                if (traitDef.unique) {
-                    // Tộc/hệ độc nhất (unique) không kích hoạt lõi Tất Tay Bậc Đồng trong game,
-                    // nhưng không bị trừ điểm và vẫn đóng góp giá trị cơ bản cho đội hình.
-                    totalScore += 5;
-                } else if (activeEffects.length === 1) {
-                    // Mốc kích hoạt thấp nhất (Bậc Đồng / tier 1): tính điểm mạnh
-                    totalScore += emblemCounts[traitId] ? 25 : 20;
-                } else {
-                    // Vượt quá mốc thấp nhất (bậc Bạc, Vàng, Kim Cương...):
-                    // Bị trừ điểm vì không tối ưu cho Tất Tay Bậc Đồng và lãng phí slot.
-                    totalScore -= 10 * (activeEffects.length - 1);
-                }
-            } else {
-                if (traitDef.unique) {
-                    totalScore += 1;
-                } else {
-                    const currentMinUnits = activeEffects[activeEffects.length - 1].min_units;
-                    if (emblemCounts[traitId]) {
-                        totalScore += currentMinUnits * currentMinUnits * currentMinUnits;
-                    } else {
-                        totalScore += currentMinUnits * currentMinUnits;
-                    }
-                }
-            }
-        } else if (emblemCounts[traitId]) {
-            totalScore -= 100;
+        totalScore += points;
+        if (lines) {
+            const name = traitDef.name ?? traitId;
+            const label = activeEffects.length === 0 ? `${name} emblem not activated`
+                : traitDef.unique ? `${name} (unique)`
+                    : `${name} ${activeEffects[activeEffects.length - 1].min_units}${hasEmblem ? ' (emblem)' : ''}`;
+            lines.push({ label, points });
         }
     }
     return totalScore;
