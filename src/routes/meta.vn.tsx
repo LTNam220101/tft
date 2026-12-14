@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { ClientOnly, Link, createFileRoute } from "@tanstack/react-router";
+import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { MetaCohort, MetaSnapshot, MetaWindow } from "../../convex/vnMetaModel";
 import { CmsGoogleAuth } from "~/cmsGoogleAuth";
 import { setLabel } from "~/playerStats";
+import { StatsSectionNav } from "~/StatsSectionNav";
 import { VnMetaRankings } from "~/vnMetaRankings";
 
 export const Route = createFileRoute("/meta/vn")({
@@ -24,12 +25,12 @@ const COHORTS = [
     { value: "all", label: "All sampled ranks" },
     { value: "iron-silver", label: "Iron–Silver" },
     { value: "gold-platinum", label: "Gold–Platinum" },
-    { value: "emerald-plus", label: "Emerald and above" },
+    { value: "emerald-plus", label: "Emerald+" },
 ] as const satisfies ReadonlyArray<{ value: MetaCohort; label: string }>;
 const DATE = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
 const COUNT = new Intl.NumberFormat("en");
 const PANEL = "rounded-xl border border-white/10 bg-[#16161f] p-4 sm:p-5";
-const SELECT = "mt-1.5 block min-w-0 w-full rounded-lg border border-white/15 bg-[#101018] px-3 py-2.5 text-base text-gray-100 focus-visible:outline-2 focus-visible:outline-amber-400";
+const SELECT = "mt-1 block w-full min-w-0 rounded-md border border-white/15 bg-[#101018] px-2 py-1.5 text-base text-gray-100 focus-visible:outline-2 focus-visible:outline-amber-400 sm:text-sm";
 
 function Loading({ children }: { children: string }) {
     return <p role="status" className={`${PANEL} text-sm text-gray-300`}>{children}</p>;
@@ -44,12 +45,12 @@ function Notice({ title, detail }: { title: string; detail: string }) {
 
 function VnMetaPage() {
     return (
-        <main className="mx-auto max-w-6xl space-y-5 px-4 py-8 text-gray-100 sm:space-y-6 sm:py-10">
-            <Link to="/stats" className="inline-block rounded text-sm font-semibold text-amber-300 hover:text-amber-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300">← Player Stats</Link>
-            <header>
-                <p className="text-xs font-bold uppercase tracking-widest text-amber-400">VN2 · Ranked Standard</p>
-                <h1 className="mt-1 text-3xl font-black tracking-tight sm:text-4xl">Vietnam TFT Meta</h1>
-                <p className="mt-2 max-w-2xl text-sm text-gray-300">Explore what players fielded on their final boards in sampled Vietnamese ranked lobbies for the current set.</p>
+        <main className="mx-auto max-w-6xl space-y-4 px-3 py-5 text-gray-100 sm:px-5 sm:py-7">
+            <StatsSectionNav active="meta" />
+            <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Vietnam TFT Meta</h1>
+                <p className="text-xs font-semibold text-amber-300">VN2 · Ranked Standard</p>
+                <p className="basis-full text-sm text-gray-400">Final boards from sampled Vietnamese ranked lobbies in the current set.</p>
             </header>
             <ClientOnly fallback={<Loading>Checking dashboard availability…</Loading>}>
                 <VnMetaAccess />
@@ -75,32 +76,44 @@ function VnMetaAccess() {
     return <VnMetaSample />;
 }
 
-function SampleFilters({ window, cohort, setWindow, setCohort }: {
+function SampleFilters({ window, cohort, setWindow, setCohort, snapshot }: {
     window: MetaWindow;
     cohort: MetaCohort;
     setWindow: (window: MetaWindow) => void;
     setCohort: (cohort: MetaCohort) => void;
+    snapshot?: MetaSnapshot | null;
 }) {
     return (
-        <section aria-label="Sample filters" className={`${PANEL} grid gap-3 sm:grid-cols-2`}>
-            <label className="text-sm font-semibold text-gray-300">
-                Date range
-                <select name="window" className={SELECT} value={window} onChange={event => {
-                    const selected = WINDOWS.find(option => option.value === event.currentTarget.value);
-                    if (selected) setWindow(selected.value);
-                }}>
-                    {WINDOWS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-            </label>
-            <label className="text-sm font-semibold text-gray-300">
-                Sample cohort
-                <select name="cohort" className={SELECT} value={cohort} onChange={event => {
-                    const selected = COHORTS.find(option => option.value === event.currentTarget.value);
-                    if (selected) setCohort(selected.value);
-                }}>
-                    {COHORTS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-            </label>
+        <section aria-label="Sample filters and coverage" className="rounded-lg border border-white/10 bg-[#16161f]">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 px-3 py-2.5 sm:gap-x-8">
+                <div className="grid w-full grid-cols-2 gap-2 sm:w-auto sm:grid-cols-[9.5rem_11rem]">
+                    <label className="min-w-0 text-xs font-semibold text-gray-400">
+                        Date range
+                        <select name="window" className={SELECT} value={window} onChange={event => {
+                            const selected = WINDOWS.find(option => option.value === event.currentTarget.value);
+                            if (selected) setWindow(selected.value);
+                        }}>
+                            {WINDOWS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        </select>
+                    </label>
+                    <label className="min-w-0 text-xs font-semibold text-gray-400">
+                        Sample cohort
+                        <select name="cohort" className={SELECT} value={cohort} onChange={event => {
+                            const selected = COHORTS.find(option => option.value === event.currentTarget.value);
+                            if (selected) setCohort(selected.value);
+                        }}>
+                            {COHORTS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        </select>
+                    </label>
+                </div>
+                {snapshot && <div className="min-w-0">
+                    <h2 className="text-xs font-semibold text-gray-400">{setLabel(snapshot.setKey)} · Sample coverage</h2>
+                    <p className="mt-1 text-sm font-semibold tabular-nums text-gray-100">
+                        {COUNT.format(snapshot.matches)} matches <span className="px-0.5 text-gray-500">·</span> {COUNT.format(snapshot.boards)} boards
+                    </p>
+                </div>}
+            </div>
+            {snapshot && <SampleCoverage snapshot={snapshot} />}
         </section>
     );
 }
@@ -109,37 +122,28 @@ function ObservedTime({ value }: { value: number }) {
     return <time dateTime={new Date(value).toISOString()}>{DATE.format(value)}</time>;
 }
 
-function SampleOverview({ snapshot }: { snapshot: MetaSnapshot }) {
-    const { setKey, matches, boards, oldestGameAt, newestGameAt, generatedAt } = snapshot;
+function SampleCoverage({ snapshot }: { snapshot: MetaSnapshot }) {
+    const { matches, oldestGameAt, newestGameAt, generatedAt } = snapshot;
     return (
-        <section aria-labelledby="vn-sample-title" className={PANEL}>
-            <h2 id="vn-sample-title" className="mb-3 font-semibold">{setLabel(setKey)} · Sample coverage</h2>
-            <dl className="grid grid-cols-2 gap-4 lg:grid-cols-[1fr_1fr_2fr_1.5fr]">
+        <div className="space-y-1 border-t border-white/10 px-3 py-2 text-xs leading-relaxed text-gray-400">
+            <dl className="flex flex-wrap gap-x-5 gap-y-1">
                 <div>
-                    <dt className="text-xs text-gray-400">Sampled matches</dt>
-                    <dd className="text-xl font-bold tabular-nums">{COUNT.format(matches)}</dd>
-                </div>
-                <div>
-                    <dt className="text-xs text-gray-400">Sampled boards</dt>
-                    <dd className="text-xl font-bold tabular-nums">{COUNT.format(boards)}</dd>
-                </div>
-                <div className="col-span-2 lg:col-span-1">
-                    <dt className="text-xs text-gray-400">Observed match range</dt>
-                    <dd className="mt-1 text-sm text-gray-200">
-                        {oldestGameAt === null || newestGameAt === null ? "No matches observed" : oldestGameAt === newestGameAt
+                    <dt className="inline">Observed matches:</dt>{" "}
+                    <dd className="inline text-gray-200">
+                        {oldestGameAt === null || newestGameAt === null ? "None" : oldestGameAt === newestGameAt
                             ? <ObservedTime value={oldestGameAt} />
                             : <><ObservedTime value={oldestGameAt} /> <span className="text-gray-400">to</span> <ObservedTime value={newestGameAt} /></>}
                     </dd>
                 </div>
-                <div className="col-span-2 lg:col-span-1">
-                    <dt className="text-xs text-gray-400">Last updated (UTC+7)</dt>
-                    <dd className="mt-1 text-sm text-gray-200"><ObservedTime value={generatedAt} /></dd>
+                <div>
+                    <dt className="inline">Updated (UTC+7):</dt>{" "}
+                    <dd className="inline text-gray-200"><ObservedTime value={generatedAt} /></dd>
                 </div>
             </dl>
-            {matches > 0 && matches < 20 && <p role="status" className="mt-4 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">
-                <strong>Small sample:</strong> Fewer than 20 sampled matches. A handful of boards can shift these rankings; try a wider date range or cohort.
+            {matches > 0 && matches < 20 && <p role="status" className="text-amber-200">
+                <strong>Small sample:</strong> Fewer than 20 matches. A handful of boards can shift these rankings; try a wider date range or cohort.
             </p>}
-        </section>
+        </div>
     );
 }
 
@@ -157,13 +161,10 @@ function VnMetaSample({ signOut }: { signOut?: () => void }) {
                 <Notice title="You don’t have access" detail="This account is not authorized to view the Vietnam meta sample. Sign out and try an authorized account." />
             ) : (
                 <>
-                    <SampleFilters window={window} cohort={cohort} setWindow={setWindow} setCohort={setCohort} />
-                    {result === undefined ? <Loading>Loading ranked sample…</Loading> : result?.snapshot ? (
-                        <>
-                            <SampleOverview snapshot={result.snapshot} />
-                            {result.snapshot.boards === 0 && <Notice title="No sampled boards in this selection" detail="Try a wider date range or a different cohort." />}
-                        </>
-                    ) : <Notice title="No sample collected yet" detail="There is no saved sample for this date range and cohort in the current set." />}
+                    <SampleFilters window={window} cohort={cohort} setWindow={setWindow} setCohort={setCohort} snapshot={result?.snapshot} />
+                    {result === undefined ? <Loading>Loading ranked sample…</Loading>
+                        : !result?.snapshot ? <Notice title="No sample collected yet" detail="There is no saved sample for this date range and cohort in the current set." />
+                        : result.snapshot.boards === 0 && <Notice title="No sampled boards in this selection" detail="Try a wider date range or a different cohort." />}
                     <VnMetaRankings snapshot={result?.snapshot} />
                 </>
             )}

@@ -1,13 +1,15 @@
 import { useMemo, useState } from "react";
-import { ClientOnly, Link, createFileRoute } from "@tanstack/react-router";
+import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAction } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { MatchEntry, MatchParticipant, PlayerAnalysisResult } from "../../convex/riot";
 import type { MatchFilters, MatchSummary, UsageRow } from "~/playerStats";
+import { PlayerLookup } from "~/PlayerLookup";
+import { StatsSectionNav } from "~/StatsSectionNav";
 import { PLAYER_REGIONS } from "~/playerRegions";
-import { catalogLabel, filterMatches, mergeMatchPages, metadataValue, queueLabel, setLabel, summarizeMatches } from "~/playerStats";
+import { RANKED_QUEUE, catalogLabel, filterMatches, mergeMatchPages, metadataValue, queueLabel, setLabel, summarizeMatches } from "~/playerStats";
 import { getImageUrl, getSummonerIconUrl } from "~/utils";
 
 export const Route = createFileRoute("/player/$name/$tag")({
@@ -26,7 +28,9 @@ export const Route = createFileRoute("/player/$name/$tag")({
 
 const PANEL = "rounded-xl border border-white/10 bg-[#12121a]";
 const BUTTON = "rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-gray-200 hover:bg-white/10 disabled:cursor-wait disabled:opacity-60";
-const SELECT = "mt-1 block w-full min-w-0 rounded-lg border border-white/15 bg-[#191923] px-3 py-2.5 text-sm text-gray-100";
+const SELECT = "min-w-0 rounded-md border border-white/15 bg-[#191923] px-2.5 py-1.5 text-sm text-gray-100";
+const CHIP = "rounded-md border border-white/10 px-3 py-1.5 text-sm font-semibold text-gray-300 hover:bg-white/5 aria-pressed:border-amber-400/50 aria-pressed:bg-amber-400/10 aria-pressed:text-amber-200";
+const TAB = "border-b-2 border-transparent px-3 py-2 text-sm font-semibold text-gray-300 hover:text-white aria-pressed:border-amber-400 aria-pressed:text-amber-200";
 const MATCH_DATE = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
 const VIEWS = ["Matches", "Units", "Traits", "Items"] as const;
 const FIRST_PAGE: { start: number; endTime?: number } = { start: 0 };
@@ -60,9 +64,15 @@ function Portrait({ name, url, className = "" }: { name: string; url?: string; c
     );
 }
 
+function placementTone(place: number) {
+    if (place === 1) return "bg-amber-400 text-gray-950";
+    if (place >= 2 && place <= 4) return "bg-amber-400/15 text-amber-200";
+    return "bg-white/10 text-gray-200";
+}
+
 function Placement({ place }: { place: number }) {
     return (
-        <span className={`grid min-w-10 shrink-0 place-items-center rounded-lg px-2 py-1.5 text-sm font-bold tabular-nums ${place === 1 ? "bg-amber-400 text-gray-950" : "bg-white/10 text-gray-100"}`}>
+        <span className={`grid min-w-9 shrink-0 place-items-center rounded-md px-1.5 py-1 text-sm font-bold tabular-nums ${placementTone(place)}`}>
             {place > 0 ? <><span className="sr-only">Placement </span>#{place}</> : <span aria-label="Placement unavailable">—</span>}
         </span>
     );
@@ -123,38 +133,48 @@ function MatchBoard({ player, isMe }: { player: MatchParticipant; isMe: boolean 
     );
 }
 
+function matchAnchor(id: string) {
+    return `match-${id}`;
+}
+
 function MatchCard({ match }: { match: MatchEntry }) {
     const [open, setOpen] = useState(false);
     const { player } = match;
     return (
-        <details className="group rounded-lg border border-white/10 open:bg-black/15" onToggle={event => setOpen(event.currentTarget.open)}>
-            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2 rounded-lg px-3 py-3 hover:bg-white/5 [&::-webkit-details-marker]:hidden">
+        <details id={matchAnchor(match.id)} tabIndex={-1} className="group scroll-mt-4 border-b border-white/10 last:border-b-0 open:bg-black/15 focus-visible:outline focus-visible:outline-amber-400"
+            onToggle={event => setOpen(event.currentTarget.open)}>
+            <summary className="grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 px-3 py-2.5 hover:bg-white/5 focus-visible:outline focus-visible:outline-amber-400 sm:gap-x-3 md:grid-cols-[auto_10rem_minmax(0,1fr)_auto] [&::-webkit-details-marker]:hidden">
                 <Placement place={player.placement} />
-                <span className="min-w-0 flex-1 basis-28 text-sm">
-                    <span className="block font-semibold text-gray-100">{queueLabel(match.queueId)}</span>
-                    <span className="mt-0.5 block wrap-anywhere text-xs text-gray-400">
-                        {setLabel(match.setKey)} · {match.patch ? `Game patch ${match.patch}` : "Unknown patch"}
-                        {match.gameDateTime > 0 && <> · <time dateTime={new Date(match.gameDateTime).toISOString()}>{MATCH_DATE.format(match.gameDateTime)}</time></>}
+                <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-gray-100">{queueLabel(match.queueId)}</span>
+                    <span className="block wrap-anywhere text-xs text-gray-400">
+                        {setLabel(match.setKey)} · {match.patch ? `Patch ${match.patch}` : "Unknown patch"}
                     </span>
+                    {match.gameDateTime > 0 && <time className="block text-xs text-gray-400" dateTime={new Date(match.gameDateTime).toISOString()}>{MATCH_DATE.format(match.gameDateTime)}</time>}
                 </span>
-                <span className="ml-auto flex shrink-0 items-center gap-2 text-xs font-semibold text-amber-300">
+                <span className="col-span-full row-start-2 flex min-w-0 flex-wrap items-center gap-1 md:col-span-1 md:col-start-3 md:row-start-1">
+                    {player.units.length ? (
+                        <>
+                            <span className="sr-only">Your final units:</span>
+                            {player.units.map((unit, index) => {
+                                const name = catalogLabel(unit.id, unit.name);
+                                const label = unit.tier > 0 ? `${name} · ${unit.tier}★` : name;
+                                return (
+                                    <span className="relative flex shrink-0" title={label} key={`${unit.id}:${index}`}>
+                                        <Portrait name={name} url={getImageUrl(unit.iconPath)} className={`size-7 text-xs sm:size-8 ${costBorder(unit.cost)}`} />
+                                        {unit.tier > 1 && <span aria-hidden="true" className="absolute right-0 bottom-0 rounded-tl bg-black/85 px-0.5 text-[9px] font-bold leading-tight text-amber-200">{unit.tier}★</span>}
+                                        <span className="sr-only">{label}</span>
+                                    </span>
+                                );
+                            })}
+                        </>
+                    ) : <span className="text-xs text-gray-400">No final units reported</span>}
+                </span>
+                <span className="col-start-3 row-start-1 flex shrink-0 items-center gap-1.5 text-xs font-semibold text-amber-300 md:col-start-4">
                     <span className="group-open:hidden">Final boards</span>
                     <span className="hidden group-open:inline">Hide boards</span>
                     <span aria-hidden="true" className="text-base group-open:rotate-180">⌄</span>
                 </span>
-                {player.units.length > 0 && (
-                    <span className="flex w-full flex-wrap gap-1" aria-label="Your final units">
-                        {player.units.map((unit, index) => {
-                            const name = catalogLabel(unit.id, unit.name);
-                            return (
-                                <span title={`${name}${unit.tier > 0 ? ` · ${unit.tier}★` : ""}`} key={`${unit.id}:${index}`}>
-                                    <Portrait name={name} url={getImageUrl(unit.iconPath)} className={`size-7 text-xs sm:size-8 ${costBorder(unit.cost)}`} />
-                                    <span className="sr-only">{name}</span>
-                                </span>
-                            );
-                        })}
-                    </span>
-                )}
             </summary>
             {open && (
                 <div className="px-3 pb-3">
@@ -170,67 +190,83 @@ function MatchCard({ match }: { match: MatchEntry }) {
     );
 }
 
+function Stat({ label, value, detail }: { label: string; value: string | number; detail?: string }) {
+    return (
+        <div className="rounded-md bg-white/5 px-3 py-2">
+            <dt className="text-xs text-gray-400">{label}</dt>
+            <dd className="text-xl font-bold tabular-nums">{value}</dd>
+            {detail && <dd className="text-[11px] text-gray-400">{detail}</dd>}
+        </div>
+    );
+}
+
 function SampleOverview({ summary }: { summary: MatchSummary }) {
     const { placement, games, firstPlaces } = summary;
-    const topFour = placement?.topFour ?? null;
     return (
-        <section className={`${PANEL} space-y-4 p-4`} aria-label="Placement statistics">
-            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                <div>
-                    <h2 className="text-base font-semibold">Sample performance</h2>
-                    <dl className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3">
-                        <div className="rounded-lg bg-white/5 p-3">
-                            <dt className="text-xs text-gray-400">First places</dt>
-                            <dd className="mt-1 text-lg font-bold tabular-nums">{firstPlaces}</dd>
-                        </div>
-                        {placement && (
-                            <div className="rounded-lg bg-white/5 p-3">
-                                <dt className="text-xs text-gray-400">Average place</dt>
-                                <dd className="mt-1 text-lg font-bold tabular-nums">{placement.average.toFixed(2)}</dd>
-                            </div>
-                        )}
-                        {placement && topFour !== null && (
-                            <div className="rounded-lg bg-white/5 p-3">
-                                <dt className="text-xs text-gray-400">Ranked top four</dt>
-                                <dd className="mt-1 text-lg font-bold tabular-nums">{percentage(topFour, placement.games)}</dd>
-                                <dd className="text-xs text-gray-400">{topFour} of {placement.games} placed games</dd>
-                            </div>
-                        )}
-                    </dl>
-                    {topFour === null && <p className="mt-3 text-xs text-gray-400">Top-four rate is only shown for a ranked-only sample with recorded placements.</p>}
-                    {!placement && <p className="mt-1 text-xs text-gray-400">Placement averages are only compared within a single standard Ranked or Normal queue.</p>}
-                    {placement && placement.games < games && <p className="mt-3 text-xs text-gray-400">Average and distribution use the {placement.games} games with a recorded placement.</p>}
-                </div>
-                <div>
-                    {placement ? (
-                        <>
-                            <h3 className="text-sm font-semibold">Placement distribution</h3>
-                            <ul className="mt-2 space-y-1">
+        <section aria-labelledby="sample-performance">
+            <h2 id="sample-performance" className="mb-2 text-sm font-semibold text-gray-200">Sample performance</h2>
+            <dl className="grid grid-cols-2 gap-1.5 sm:grid-cols-[repeat(auto-fit,minmax(6.75rem,1fr))]">
+                <Stat label="Games" value={games} />
+                <Stat label="First places" value={firstPlaces} />
+                {placement && <Stat label="Avg. placement" value={placement.average.toFixed(2)} />}
+                {placement && placement.topFour !== null && (
+                    <Stat label="Ranked top four" value={percentage(placement.topFour, placement.games)} detail={`${placement.topFour} of ${placement.games} placed`} />
+                )}
+            </dl>
+            {games > 0 && (
+                <>
+                    {!placement && <p className="mt-2 text-xs text-gray-400">Placement comparisons need recorded placements from a single Ranked or Normal queue. Top-four rate is Ranked only.</p>}
+                    {placement && placement.games < games && <p className="mt-2 text-xs text-gray-400">Placement statistics use the {placement.games} games with a recorded placement.</p>}
+                    <details className="mt-2 text-xs text-gray-300">
+                        <summary className="w-fit cursor-pointer py-0.5 font-semibold text-gray-300 hover:text-white">
+                            {placement ? "Placement distribution" : "Games by mode"}
+                        </summary>
+                        {placement ? (
+                            <ul className="mt-1 grid grid-cols-4 gap-1.5 sm:grid-cols-8">
                                 {placement.distribution.map((count, index) => (
-                                    <li key={index} className="flex items-center gap-2 text-xs tabular-nums text-gray-300">
-                                        <span className="w-5">#{index + 1}</span>
-                                        <span aria-hidden="true" className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
-                                            <span className="block h-full rounded-full bg-amber-400" style={{ width: percentage(count, placement.games) }} />
-                                        </span>
-                                        <span className="min-w-6 text-right">{count}<span className="sr-only"> games</span></span>
+                                    <li key={index} className="flex items-center justify-between gap-1 rounded bg-white/5 px-2 py-1 tabular-nums">
+                                        <span className="text-gray-400">#{index + 1}</span>
+                                        <span>{count}<span className="sr-only"> games</span></span>
                                     </li>
                                 ))}
                             </ul>
-                        </>
-                    ) : (
-                        <>
-                            <h3 className="text-sm font-semibold">Games by mode</h3>
-                            <ul className="mt-2 divide-y divide-white/10 text-sm text-gray-300">
+                        ) : (
+                            <ul className="mt-1 flex flex-wrap gap-1.5">
                                 {summary.queues.map(([queueId, count]) => (
-                                    <li key={queueId ?? "unknown"} className="flex justify-between gap-3 py-1.5">
-                                        <span>{queueLabel(queueId)}</span><span className="tabular-nums">{count}</span>
+                                    <li key={queueId ?? "unknown"} className="rounded bg-white/5 px-2 py-1 tabular-nums">
+                                        {queueLabel(queueId)} · {count}
                                     </li>
                                 ))}
                             </ul>
-                        </>
-                    )}
-                </div>
+                        )}
+                    </details>
+                </>
+            )}
+        </section>
+    );
+}
+
+function RecentPlacements({ matches }: { matches: ReadonlyArray<MatchEntry> }) {
+    return (
+        <section aria-labelledby="recent-placements" className={`${PANEL} flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5`}>
+            <div>
+                <h2 id="recent-placements" className="text-sm font-semibold">Recent placements</h2>
+                <p className="text-xs text-gray-400">Newest first</p>
             </div>
+            <ol className="flex flex-wrap gap-1.5">
+                {matches.slice(0, 10).map(({ id, player, queueId }, index) => {
+                    const place = player.placement;
+                    const label = `Match ${index + 1} · ${queueLabel(queueId)} · ${place > 0 ? `Placement ${place}` : "Placement unavailable"}`;
+                    return (
+                        <li key={id}>
+                            <a href={`#${matchAnchor(id)}`} aria-label={label} title={label}
+                                className={`grid size-8 place-items-center rounded-md text-sm font-bold tabular-nums hover:ring-1 hover:ring-amber-300 focus-visible:outline focus-visible:outline-amber-300 ${placementTone(place)}`}>
+                                {place > 0 ? place : "—"}
+                            </a>
+                        </li>
+                    );
+                })}
+            </ol>
         </section>
     );
 }
@@ -267,7 +303,7 @@ function PlayerHeader({ data, platform }: { data: PlayerAnalysisResult; platform
     const { account, summoner, rankedTFT } = data;
     const region = PLAYER_REGIONS.find(entry => platform === entry.value)?.label ?? platform.toUpperCase();
     return (
-        <header className={`${PANEL} flex flex-wrap items-center justify-between gap-4 p-4`}>
+        <header className="min-w-0">
             <div className="flex min-w-0 items-center gap-3">
                 <Portrait name={account.gameName} url={summoner ? getSummonerIconUrl(summoner.profileIconId) : undefined} className="size-12 border-white/15 text-lg sm:size-16" />
                 <div className="min-w-0">
@@ -275,8 +311,8 @@ function PlayerHeader({ data, platform }: { data: PlayerAnalysisResult; platform
                     <p className="mt-0.5 text-sm text-gray-400">{region}{summoner && ` · Level ${summoner.summonerLevel}`}</p>
                 </div>
             </div>
-            <div className="text-sm">
-                <div className="text-xs font-semibold text-gray-400">Ranked standing · Riot</div>
+            <div className="mt-3 border-t border-white/10 pt-2.5 text-sm">
+                <div className="text-xs font-semibold text-gray-400">Current ranked standing · Riot</div>
                 {rankedTFT ? (
                     <>
                         <div className="mt-0.5 font-semibold text-amber-300"><span className="capitalize">{rankedTFT.tier.toLowerCase()}</span> {rankedTFT.rank} · {rankedTFT.leaguePoints} LP</div>
@@ -299,7 +335,7 @@ function ProfileLoading({ name, tag }: { name: string; tag: string }) {
 
 function ProfileDashboard({ name, tag, platform }: { name: string; tag: string; platform: string }) {
     const analyze = useAction(api.riot.getPlayerAnalysis);
-    const [filters, setFilters] = useState<MatchFilters>({ queue: "ranked", set: "", patch: "" });
+    const [filters, setFilters] = useState<MatchFilters>({ queue: RANKED_QUEUE, set: "", patch: "" });
     const [view, setView] = useState<View>("Matches");
     const query = useInfiniteQuery({
         queryKey: ["riot-player-analysis", name, tag, platform],
@@ -329,84 +365,77 @@ function ProfileDashboard({ name, tag, platform }: { name: string; tag: string; 
 
     return (
         <>
-            <PlayerHeader data={pages[0]} platform={platform} />
-            <section aria-label="Match sample filters" className={`${PANEL} space-y-3 p-4`}>
-                <div role="status" aria-atomic="true">
-                    <h2 className="text-base font-semibold">Observed match sample</h2>
-                    <p className="mt-0.5 text-sm text-gray-300"><strong>{matches.length}</strong> selected of <strong>{sample.matches.length}</strong> unique matches loaded.</p>
-                    {sample.skipped > 0 && <p className="mt-1 text-sm text-amber-300">Partial data: {sample.skipped} unavailable {sample.skipped === 1 ? "match" : "matches"} skipped.</p>}
+            <section aria-label="Match sample filters" className={PANEL}>
+                <div role="group" aria-label="Set" className="flex flex-wrap gap-1.5 px-3 py-2.5">
+                    <button type="button" className={CHIP} aria-pressed={!filters.set} onClick={() => setFilters(previous => ({ ...previous, set: "" }))}>
+                        All sets
+                    </button>
+                    {sample.sets.map(set => {
+                        const value = metadataValue(set);
+                        return (
+                            <button key={value} type="button" className={CHIP} aria-pressed={filters.set === value}
+                                onClick={() => setFilters(previous => ({ ...previous, set: value }))}>{setLabel(set)}</button>
+                        );
+                    })}
                 </div>
-                <div className="grid gap-2 sm:grid-cols-3">
-                    <label className="text-sm text-gray-300">Queue
-                        <select className={SELECT} value={filters.queue} onChange={event => {
-                            const queue = event.currentTarget.value === "all" ? "all" : "ranked";
-                            setFilters(previous => ({ ...previous, queue }));
-                        }}>
-                            <option value="ranked">Ranked</option>
-                            <option value="all">All queues</option>
-                        </select>
-                    </label>
-                    <label className="text-sm text-gray-300">Set
-                        <select className={SELECT} value={filters.set} onChange={event => {
-                            const set = event.currentTarget.value;
-                            setFilters(previous => ({ ...previous, set }));
-                        }}>
-                            <option value="">All sets</option>
-                            {sample.sets.map(set => <option key={metadataValue(set)} value={metadataValue(set)}>{setLabel(set)}</option>)}
-                        </select>
-                    </label>
-                    <label className="text-sm text-gray-300">Game patch
-                        <select className={SELECT} value={filters.patch} onChange={event => {
-                            const patch = event.currentTarget.value;
-                            setFilters(previous => ({ ...previous, patch }));
-                        }}>
-                            <option value="">All patches</option>
-                            {sample.patches.map(patch => <option key={metadataValue(patch)} value={metadataValue(patch)}>{patch ?? "Unknown patch"}</option>)}
-                        </select>
-                    </label>
-                </div>
-                {query.isFetchNextPageError && <p role="alert" className="text-sm text-red-300">{errorMessage(query.error, "Could not load older matches. Your current sample is unchanged.")}</p>}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-                    {query.hasNextPage && (
-                        <button type="button" className={BUTTON} disabled={query.isFetchingNextPage}
-                            onClick={() => { void query.fetchNextPage({ cancelRefetch: false }); }}>
-                            {query.isFetchingNextPage ? "Loading older matches…" : query.isFetchNextPageError ? "Retry loading older matches" : "Load older matches"}
-                        </button>
+                <div className="flex flex-wrap items-center justify-between gap-x-4 border-t border-white/10 px-2">
+                    <div role="group" aria-label="Queue" className="flex flex-wrap gap-x-1">
+                        <button type="button" className={TAB} aria-pressed={filters.queue === "all"}
+                            onClick={() => setFilters(previous => ({ ...previous, queue: "all" }))}>All queues</button>
+                        <button type="button" className={TAB} aria-pressed={filters.queue === RANKED_QUEUE}
+                            onClick={() => setFilters(previous => ({ ...previous, queue: RANKED_QUEUE }))}>{queueLabel(RANKED_QUEUE)}</button>
+                        {sample.queues.map(queue => queue !== RANKED_QUEUE && (
+                            <button key={queue ?? "unknown"} type="button" className={TAB} aria-pressed={filters.queue === queue}
+                                onClick={() => setFilters(previous => ({ ...previous, queue }))}>{queueLabel(queue)}</button>
+                        ))}
+                    </div>
+                    {sample.patches.some(patch => patch !== null) && (
+                        <label className="flex min-w-0 items-center gap-2 px-1 py-1.5 text-xs text-gray-400">Game patch
+                            <select className={SELECT} value={filters.patch} onChange={event => {
+                                const patch = event.currentTarget.value;
+                                setFilters(previous => ({ ...previous, patch }));
+                            }}>
+                                <option value="">All patches</option>
+                                {sample.patches.map(patch => <option key={metadataValue(patch)} value={metadataValue(patch)}>{patch ?? "Unknown patch"}</option>)}
+                            </select>
+                        </label>
                     )}
-                    <p className="text-xs text-gray-400">
-                        {query.hasNextPage ? "Filters only affect matches already loaded." : "No more matches in this lookup (up to 100 recent match IDs)."}
-                    </p>
                 </div>
             </section>
+            <div className={`${PANEL} grid gap-4 p-3 sm:p-4 lg:grid-cols-[minmax(15rem,1fr)_minmax(0,2fr)] lg:gap-5`}>
+                <PlayerHeader data={pages[0]} platform={platform} />
+                <SampleOverview summary={summary} />
+            </div>
             {matches.length ? (
                 <>
-                    <SampleOverview summary={summary} />
-                    <section aria-label="Match and board details" className={`${PANEL} space-y-3 p-4`}>
-                        <div role="group" aria-label="Detail view" className="flex flex-wrap gap-2">
+                    {view === "Matches" && <RecentPlacements matches={matches} />}
+                    <section aria-label="Match and board details" className={PANEL}>
+                        <div role="group" aria-label="Detail view" className="flex flex-wrap gap-x-1 border-b border-white/10 px-2">
                             {VIEWS.map(option => (
-                                <button key={option} type="button" aria-pressed={view === option} onClick={() => setView(option)}
-                                    className={`${BUTTON} aria-pressed:border-amber-400/50 aria-pressed:bg-amber-400/10 aria-pressed:text-amber-200`}>
+                                <button key={option} type="button" aria-pressed={view === option} onClick={() => setView(option)} className={TAB}>
                                     {option}
                                 </button>
                             ))}
                         </div>
                         {view === "Matches" ? (
-                            <div className="space-y-2">
+                            <div>
                                 {matches.map(match => <MatchCard key={match.id} match={match} />)}
                             </div>
                         ) : (
-                            <UsageList view={view} rows={view === "Units" ? summary.units : view === "Traits" ? summary.traits : summary.items}
-                                games={summary.games} comparePlacement={summary.placement !== null} />
+                            <div className="p-3">
+                                <UsageList view={view} rows={view === "Units" ? summary.units : view === "Traits" ? summary.traits : summary.items}
+                                    games={summary.games} comparePlacement={summary.placement !== null} />
+                            </div>
                         )}
                     </section>
                 </>
             ) : (
-                <section className={`${PANEL} space-y-2 p-4`}>
+                <section className={`${PANEL} space-y-2 p-3 sm:p-4`}>
                     <h2 className="text-base font-semibold">{sample.matches.length ? "No matches in this selection" : "No readable matches loaded"}</h2>
                     <p className="text-sm text-gray-400">{sample.matches.length ? "Try widening the filters to see more of the loaded sample." : "There is no match data to summarize for this sample."}</p>
                     {sample.matches.length > 0 && (
                         <div className="flex flex-wrap gap-2">
-                            {filters.queue === "ranked" && <button type="button" className={BUTTON} onClick={() => setFilters(previous => ({ ...previous, queue: "all" }))}>Show all queues</button>}
+                            {filters.queue !== "all" && <button type="button" className={BUTTON} onClick={() => setFilters(previous => ({ ...previous, queue: "all" }))}>Show all queues</button>}
                             {(filters.set || filters.patch) && (
                                 <button type="button" className={BUTTON} onClick={() => setFilters(previous => ({ ...previous, set: "", patch: "" }))}>Clear set and patch</button>
                             )}
@@ -414,6 +443,24 @@ function ProfileDashboard({ name, tag, platform }: { name: string; tag: string; 
                     )}
                 </section>
             )}
+            <section aria-label="Match sample coverage" className={`${PANEL} space-y-2 p-3`}>
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+                    <div role="status" aria-atomic="true">
+                        <p className="text-sm text-gray-300"><strong>{matches.length}</strong> selected of <strong>{sample.matches.length}</strong> unique matches loaded.</p>
+                        {sample.skipped > 0 && <p className="mt-0.5 text-xs text-amber-300">Partial data: {sample.skipped} unavailable {sample.skipped === 1 ? "match" : "matches"} skipped.</p>}
+                    </div>
+                    {query.hasNextPage && (
+                        <button type="button" className={BUTTON} disabled={query.isFetchingNextPage}
+                            onClick={() => { void query.fetchNextPage({ cancelRefetch: false }); }}>
+                            {query.isFetchingNextPage ? "Loading older matches…" : query.isFetchNextPageError ? "Retry loading older matches" : "Load older matches"}
+                        </button>
+                    )}
+                </div>
+                {query.isFetchNextPageError && <p role="alert" className="text-sm text-red-300">{errorMessage(query.error, "Could not load older matches. Your current sample is unchanged.")}</p>}
+                <p className="text-xs text-gray-400">
+                    {query.hasNextPage ? "Filters only affect matches already loaded." : "No more matches in this lookup (up to 100 recent match IDs)."}
+                </p>
+            </section>
         </>
     );
 }
@@ -423,8 +470,9 @@ function PlayerComponent() {
     const { platform } = Route.useSearch();
     return (
         <main className="min-h-screen bg-[#0a0a0f] px-3 py-6 text-gray-100 sm:px-4">
-            <div className="mx-auto max-w-5xl space-y-4">
-                <Link to="/stats" className="inline-block rounded py-1 text-sm font-semibold text-amber-300 hover:text-amber-200">← Player search</Link>
+            <div className="mx-auto max-w-6xl space-y-3">
+                <StatsSectionNav active="players" />
+                <PlayerLookup key={platform} initialPlatform={platform} />
                 <ClientOnly fallback={<ProfileLoading name={name} tag={tag} />}>
                     <ProfileDashboard key={JSON.stringify([name, tag, platform])} name={name} tag={tag} platform={platform} />
                 </ClientOnly>

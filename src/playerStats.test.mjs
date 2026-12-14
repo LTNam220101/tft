@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { filterMatches, mergeMatchPages, summarizeMatches } from "./playerStats.ts";
+import { RANKED_QUEUE, filterMatches, mergeMatchPages, summarizeMatches } from "./playerStats.ts";
 
 function match(id, overrides = {}) {
     return {
@@ -19,13 +19,30 @@ test("appending pages keeps match order and excludes repeated match IDs", () => 
     const unknown = match("unknown", { queueId: null, setKey: null, patch: null });
     const sample = mergeMatchPages([
         { matches: [newer, normal], skipped: 1 },
-        { matches: [match("normal", { queueId: null }), unknown], skipped: 2 },
+        { matches: [match("normal", { queueId: 1110 }), unknown], skipped: 2 },
     ]);
     assert.deepEqual(sample.matches, [newer, normal, unknown]);
     assert.equal(sample.skipped, 3);
-    assert.deepEqual(filterMatches(sample.matches, { queue: "ranked", set: "", patch: "" }), [newer]);
+    assert.deepEqual(new Set(sample.queues), new Set([RANKED_QUEUE, 1090, null]));
+    assert.deepEqual(filterMatches(sample.matches, { queue: RANKED_QUEUE, set: "", patch: "" }), [newer]);
     assert.deepEqual(filterMatches(sample.matches, { queue: "all", set: "TFTSet17", patch: "15.12" }), [normal]);
     assert.deepEqual(filterMatches(sample.matches, { queue: "all", set: "unknown", patch: "unknown" }), [unknown]);
+});
+
+test("observed queues filter independently and intersect with set and patch", () => {
+    const normal = match("normal", { queueId: 1090 });
+    const doubleUp = match("double-up", { queueId: 1160 });
+    const legacy = match("legacy-double-up", { queueId: 1150 });
+    const otherSet = match("other-set-double-up", { queueId: 1160, setKey: "TFTSet17" });
+    const otherPatch = match("other-patch-double-up", { queueId: 1160, patch: "16.2" });
+    const unknown = match("unknown", { queueId: null });
+    const matches = [match("ranked"), normal, doubleUp, legacy, otherSet, otherPatch, unknown];
+    const filters = { queue: 1160, set: "TFTSet18", patch: "16.1" };
+
+    assert.deepEqual(filterMatches(matches, filters), [doubleUp]);
+    assert.deepEqual(filterMatches(matches, { ...filters, queue: 1090 }), [normal]);
+    assert.deepEqual(filterMatches(matches, { ...filters, queue: 1150 }), [legacy]);
+    assert.deepEqual(filterMatches(matches, { ...filters, queue: null }), [unknown]);
 });
 
 test("ranked placements exclude absent scores and top-four is never applied to other queues", () => {
