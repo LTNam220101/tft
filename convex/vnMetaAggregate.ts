@@ -5,9 +5,9 @@ const WINDOWS = ['24h', '7d'] as const
 const COHORTS = ['all', 'iron-silver', 'gold-platinum', 'emerald-plus'] as const satisfies ReadonlyArray<MetaCohort>
 const COMP_LIMIT = 40
 const CATALOG_LIMIT = 100
-const CORE_UNIT_LIMIT = 6
 
-type CompStats = MetaRow & { traitIds: Array<string>; unitCounts: Map<string, number> }
+type LineupStats = { units: Array<string>; count: number; placementSum: number }
+type CompStats = MetaRow & { traitIds: Array<string>; lineups: Map<string, LineupStats> }
 
 type Bucket = {
   matches: number
@@ -66,6 +66,7 @@ function byContribution(a: BoardTrait, b: BoardTrait): number {
 
 function observeBoard(board: MetaBoard, traitExclusions?: ReadonlySet<string>) {
   const units = new Set<string>()
+  const lineup = new Array<string>()
   const items = new Set<string>()
   let equippedUnit = ''
   let equippedSlots = 1
@@ -73,6 +74,7 @@ function observeBoard(board: MetaBoard, traitExclusions?: ReadonlySet<string>) {
     const id = key(unit.id)
     if (!id) continue
     units.add(id)
+    lineup.push(id)
     let slots = 0
     for (const item of unit.items) {
       const itemId = key(item)
@@ -116,7 +118,7 @@ function observeBoard(board: MetaBoard, traitExclusions?: ReadonlySet<string>) {
       comp = { id: `${primary.id}:${equippedUnit}`, traitIds: [primary.id] }
     }
   }
-  return { units, items, traits, comp }
+  return { units, items, traits, comp, lineup }
 }
 
 function topRows<T extends MetaRow>(rows: Map<string, T>, limit: number): Array<T> {
@@ -125,10 +127,21 @@ function topRows<T extends MetaRow>(rows: Map<string, T>, limit: number): Array<
   return ranked
 }
 
-function coreUnits(counts: Map<string, number>): Array<string> {
-  const ranked = Array.from(counts.keys()).sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || byId(a, b))
-  if (ranked.length > CORE_UNIT_LIMIT) ranked.length = CORE_UNIT_LIMIT
-  return ranked
+function representativeLineup(lineups: ReadonlyMap<string, LineupStats>): Array<string> | undefined {
+  let best: LineupStats | undefined
+  let bestId = ''
+  for (const [id, candidate] of lineups) {
+    // Prefer the most observed exact board, then a larger, better-placing example.
+    const order = best && (best.count - candidate.count ||
+      best.units.length - candidate.units.length ||
+      candidate.placementSum - best.placementSum ||
+      byId(id, bestId))
+    if (order === undefined || order < 0) {
+      best = candidate
+      bestId = id
+    }
+  }
+  return best?.units
 }
 
 export function buildMetaSnapshots(
@@ -176,21 +189,28 @@ export function buildMetaSnapshots(
       const observation = observeBoard(board, exclusions)
       if (!observation) continue
       usedPlacements |= placementBit
+      const { comp, lineup } = observation
+      const lineupId = comp ? JSON.stringify(lineup.sort(byId)) : ''
 
       for (const bucket of targets) {
         bucket.boards++
         addUsage(bucket.units, observation.units, placement)
         addUsage(bucket.traits, observation.traits, placement)
         addUsage(bucket.items, observation.items, placement)
-        const { comp } = observation
         if (!comp) continue
         let row = bucket.comps.get(comp.id)
         if (!row) {
-          row = { ...newRow(comp.id), traitIds: comp.traitIds, unitCounts: new Map() }
+          row = { ...newRow(comp.id), traitIds: comp.traitIds, lineups: new Map() }
           bucket.comps.set(comp.id, row)
         }
         countPlacement(row, placement)
-        for (const id of observation.units) row.unitCounts.set(id, (row.unitCounts.get(id) ?? 0) + 1)
+        const observedLineup = row.lineups.get(lineupId)
+        if (observedLineup) {
+          observedLineup.count++
+          observedLineup.placementSum += placement
+        } else {
+          row.lineups.set(lineupId, { units: lineup, count: 1, placementSum: placement })
+        }
       }
     }
 
@@ -211,7 +231,7 @@ export function buildMetaSnapshots(
       cohort,
       generatedAt,
       ...sample,
-      comps: topRows(comps, COMP_LIMIT).map(({ unitCounts, ...row }) => ({ ...row, coreUnits: coreUnits(unitCounts) })),
+      comps: topRows(comps, COMP_LIMIT).map(({ lineups, ...row }) => ({ ...row, lineup: representativeLineup(lineups) })),
       units: topRows(units, CATALOG_LIMIT),
       traits: topRows(traits, CATALOG_LIMIT),
       items: topRows(items, CATALOG_LIMIT),
