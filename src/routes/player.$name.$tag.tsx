@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { ClientOnly, createFileRoute } from "@tanstack/react-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAction } from "convex/react";
@@ -48,7 +48,8 @@ function costBorder(cost?: number) {
     if (cost === 2) return "border-green-500";
     if (cost === 3) return "border-blue-400";
     if (cost === 4) return "border-purple-400";
-    if (cost === 5) return "border-amber-400";
+    if (cost === 5 || cost === 6) return "border-amber-400";
+    if (cost === 7) return "border-rose-400";
     return "border-white/20";
 }
 
@@ -78,57 +79,60 @@ function Placement({ place }: { place: number }) {
     );
 }
 
+function FinalUnits({ units }: { units: MatchParticipant["units"] }) {
+    if (!units.length) return <span className="text-xs text-gray-400">No final units reported</span>;
+    return <span className="flex min-w-0 flex-wrap items-start gap-x-1.5 gap-y-2">
+        <span className="sr-only">Final units:</span>
+        {units.map((unit, index) => {
+            const name = catalogLabel(unit.id, unit.name);
+            const stars = Number.isInteger(unit.tier) && unit.tier >= 1 && unit.tier <= 4 ? unit.tier : 0;
+            const label = stars ? `${name}, ${stars} ${stars === 1 ? "star" : "stars"}` : name;
+            return <span key={`${unit.id}:${index}`} className="inline-flex w-11 shrink-0 flex-col items-center sm:w-12">
+                <span className="relative flex" title={label}>
+                    <Portrait name={name} url={getImageUrl(unit.iconPath)} className={`size-11 rounded-md border-2 text-sm sm:size-12 ${costBorder(unit.cost)}`} />
+                    {stars > 0 && <span aria-hidden="true" className={`absolute inset-x-0 top-0 bg-black/75 text-center text-[10px] leading-3 ${stars >= 3 ? "text-amber-300" : "text-gray-100"}`}>
+                        {"★".repeat(stars)}
+                    </span>}
+                    <span className="sr-only">{label}</span>
+                </span>
+                {unit.items.length > 0 && <span className="relative -mt-1 flex w-full flex-wrap justify-center gap-px">
+                    {unit.items.map((item, itemIndex) => {
+                        const itemName = catalogLabel(item.id, item.name);
+                        return <span key={`${item.id}:${itemIndex}`} title={itemName} className="flex">
+                            <Portrait name={itemName} url={getImageUrl(item.iconPath)} className="size-[13px] border-white/30 text-[8px] sm:size-3.5" />
+                            <span className="sr-only">{itemName}</span>
+                        </span>;
+                    })}
+                </span>}
+            </span>;
+        })}
+    </span>;
+}
+
 function MatchBoard({ player, isMe }: { player: MatchParticipant; isMe: boolean }) {
     const activeTraits = player.traits.filter(trait => trait.style > 0);
     return (
-        <li className={`rounded-lg border p-3 ${isMe ? "border-amber-500/35 bg-amber-400/5" : "border-white/10 bg-black/15"}`}>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-gray-300">
-                <Placement place={player.placement} />
-                {isMe && <strong className="text-amber-300">Your board</strong>}
-                {player.level > 0 && <span>Level {player.level}</span>}
-                {player.lastRound > 0 && <span>Last round: {player.lastRound}</span>}
-                <span>{player.goldLeft.toLocaleString()} gold left</span>
-                <span>{player.damageDealt.toLocaleString()} damage to players</span>
+        <li className={`grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 border-l-2 px-2.5 py-3 odd:bg-white/[.025] sm:px-3 lg:grid-cols-[auto_8rem_8rem_minmax(0,1fr)] lg:gap-3 ${isMe ? "border-amber-400 bg-amber-400/10 odd:bg-amber-400/10" : "border-transparent"}`}>
+            <Placement place={player.placement} />
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-gray-400 lg:block">
+                {isMe && <strong className="text-amber-300 lg:block">Your board</strong>}
+                {player.level > 0 && <span className="font-semibold text-gray-200">Level {player.level}</span>}
+                {player.lastRound > 0 && <span className="lg:block">Round {player.lastRound}</span>}
+                <span className="lg:block">{player.goldLeft.toLocaleString()} gold left</span>
+                <span className="lg:block">{player.damageDealt.toLocaleString()} player damage</span>
             </div>
-            <ul aria-label="Active traits" className="mt-3 flex flex-wrap gap-1.5 text-xs text-gray-200">
+            <ul aria-label="Active traits" className="col-span-full flex flex-wrap gap-1 lg:col-span-1">
                 {activeTraits.map(trait => {
                     const name = catalogLabel(trait.name, trait.displayName);
-                    return (
-                        <li key={trait.name} title={trait.name} className="flex min-w-0 max-w-full items-center gap-1.5 rounded bg-white/10 px-2 py-1">
-                            <Portrait name={name} url={getImageUrl(trait.iconPath)} className="size-5 border-white/15 text-[10px]" />
-                            <span className="wrap-anywhere">{name} ×{trait.numUnits}</span>
-                        </li>
-                    );
+                    const label = `${name} ×${trait.numUnits}`;
+                    return <li key={trait.name} title={label} className="relative flex rounded bg-white/10">
+                        <Portrait name={name} url={getImageUrl(trait.iconPath)} className="size-6 border-white/15 text-[10px]" />
+                        <span className="sr-only">{label}</span>
+                        <span aria-hidden="true" className="absolute right-0 bottom-0 rounded-tl bg-black/85 px-0.5 text-[9px] leading-tight text-gray-100">{trait.numUnits}</span>
+                    </li>;
                 })}
             </ul>
-            {player.units.length ? (
-                <ul aria-label="Final units" className="mt-3 grid grid-cols-1 gap-2 min-[400px]:grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
-                    {player.units.map((unit, index) => {
-                        const name = catalogLabel(unit.id, unit.name);
-                        return (
-                            <li key={`${unit.id}:${index}`} className="min-w-0 rounded-lg bg-white/5 p-2">
-                                <div title={unit.id} className="flex items-center gap-2">
-                                    <Portrait name={name} url={getImageUrl(unit.iconPath)} className={`size-8 text-xs ${costBorder(unit.cost)}`} />
-                                    <span className="min-w-0 wrap-anywhere text-xs font-semibold text-gray-100">{name}{unit.tier > 0 && <span className="ml-1 whitespace-nowrap text-amber-300">{unit.tier}★</span>}</span>
-                                </div>
-                                {unit.items.length > 0 && (
-                                    <ul aria-label="Equipped items" className="mt-2 flex flex-wrap gap-1">
-                                        {unit.items.map((item, itemIndex) => {
-                                            const itemName = catalogLabel(item.id, item.name);
-                                            return (
-                                                <li key={`${item.id}:${itemIndex}`} title={item.iconPath ? itemName : `${itemName} (${item.id})`} className="flex min-w-0 max-w-full items-center gap-1 text-[11px] text-gray-300">
-                                                    <Portrait name={itemName} url={getImageUrl(item.iconPath)} className="size-6 border-white/15" />
-                                                    <span className={item.iconPath ? "sr-only" : "wrap-anywhere"}>{itemName}</span>
-                                                </li>
-                                            );
-                                        })}
-                                    </ul>
-                                )}
-                            </li>
-                        );
-                    })}
-                </ul>
-            ) : <p className="mt-2 text-sm text-gray-400">No units reported on this board.</p>}
+            <div className="col-span-full min-w-0 lg:col-span-1"><FinalUnits units={player.units} /></div>
         </li>
     );
 }
@@ -139,54 +143,48 @@ function matchAnchor(id: string) {
 
 function MatchCard({ match }: { match: MatchEntry }) {
     const [open, setOpen] = useState(false);
+    const dialog = useRef<HTMLDialogElement>(null);
     const { player } = match;
+    const date = match.gameDateTime > 0 ? new Date(match.gameDateTime) : null;
+    const patch = match.patch ? `Patch ${match.patch}` : "Unknown patch";
+    const mode = queueLabel(match.queueId);
+    const titleId = `${matchAnchor(match.id)}-title`;
+    const unitsId = `${matchAnchor(match.id)}-units`;
     return (
-        <details id={matchAnchor(match.id)} tabIndex={-1} className="group scroll-mt-4 border-b border-white/10 last:border-b-0 open:bg-black/15 focus-visible:outline focus-visible:outline-amber-400"
-            onToggle={event => setOpen(event.currentTarget.open)}>
-            <summary className="grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 px-3 py-2.5 hover:bg-white/5 focus-visible:outline focus-visible:outline-amber-400 sm:gap-x-3 md:grid-cols-[auto_10rem_minmax(0,1fr)_auto] [&::-webkit-details-marker]:hidden">
+        <article id={matchAnchor(match.id)} tabIndex={-1} className="scroll-mt-36 border-b border-white/10 last:border-b-0 focus-visible:outline focus-visible:outline-amber-400">
+            <button type="button" aria-haspopup="dialog" aria-describedby={unitsId}
+                aria-label={`${mode} match · ${player.placement > 0 ? `Placement ${player.placement} · ` : ""}${date ? MATCH_DATE.format(date) : patch} · View final boards`}
+                className="grid w-full cursor-pointer grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-2 px-3 py-2.5 text-left hover:bg-white/5 focus-visible:outline focus-visible:outline-amber-400 sm:gap-x-3 md:grid-cols-[auto_10rem_minmax(0,1fr)_auto]"
+                onClick={() => { dialog.current?.showModal(); setOpen(true); }}>
                 <Placement place={player.placement} />
                 <span className="min-w-0">
-                    <span className="block text-sm font-semibold text-gray-100">{queueLabel(match.queueId)}</span>
-                    <span className="block wrap-anywhere text-xs text-gray-400">
-                        {setLabel(match.setKey)} · {match.patch ? `Patch ${match.patch}` : "Unknown patch"}
-                    </span>
-                    {match.gameDateTime > 0 && <time className="block text-xs text-gray-400" dateTime={new Date(match.gameDateTime).toISOString()}>{MATCH_DATE.format(match.gameDateTime)}</time>}
+                    <span className="block text-sm font-semibold text-gray-100">{mode}</span>
+                    <span className="block wrap-anywhere text-xs text-gray-400">{setLabel(match.setKey)} · {patch}</span>
+                    {date && <time className="block text-xs text-gray-400" dateTime={date.toISOString()}>{MATCH_DATE.format(date)}</time>}
                 </span>
-                <span className="col-span-full row-start-2 flex min-w-0 flex-wrap items-center gap-1 md:col-span-1 md:col-start-3 md:row-start-1">
-                    {player.units.length ? (
-                        <>
-                            <span className="sr-only">Your final units:</span>
-                            {player.units.map((unit, index) => {
-                                const name = catalogLabel(unit.id, unit.name);
-                                const label = unit.tier > 0 ? `${name} · ${unit.tier}★` : name;
-                                return (
-                                    <span className="relative flex shrink-0" title={label} key={`${unit.id}:${index}`}>
-                                        <Portrait name={name} url={getImageUrl(unit.iconPath)} className={`size-7 text-xs sm:size-8 ${costBorder(unit.cost)}`} />
-                                        {unit.tier > 1 && <span aria-hidden="true" className="absolute right-0 bottom-0 rounded-tl bg-black/85 px-0.5 text-[9px] font-bold leading-tight text-amber-200">{unit.tier}★</span>}
-                                        <span className="sr-only">{label}</span>
-                                    </span>
-                                );
-                            })}
-                        </>
-                    ) : <span className="text-xs text-gray-400">No final units reported</span>}
-                </span>
-                <span className="col-start-3 row-start-1 flex shrink-0 items-center gap-1.5 text-xs font-semibold text-amber-300 md:col-start-4">
-                    <span className="group-open:hidden">Final boards</span>
-                    <span className="hidden group-open:inline">Hide boards</span>
-                    <span aria-hidden="true" className="text-base group-open:rotate-180">⌄</span>
-                </span>
-            </summary>
-            {open && (
-                <div className="px-3 pb-3">
-                    <p className="mb-2 text-xs text-gray-400">Final boards from Riot · {match.participants.length} players reported</p>
-                    <ul className="space-y-2">
-                        {[...match.participants].sort((a, b) => (a.placement || Infinity) - (b.placement || Infinity)).map(participant => (
-                            <MatchBoard key={participant.puuid} player={participant} isMe={participant.puuid === player.puuid} />
-                        ))}
-                    </ul>
-                </div>
-            )}
-        </details>
+                <span id={unitsId} className="col-span-full row-start-2 min-w-0 md:col-span-1 md:col-start-3 md:row-start-1"><FinalUnits units={player.units} /></span>
+                <span className="col-start-3 row-start-1 shrink-0 text-xs font-semibold text-amber-300 md:col-start-4">Final boards <span aria-hidden="true">↗</span></span>
+            </button>
+            <dialog ref={dialog} aria-labelledby={titleId} onClose={() => setOpen(false)}
+                className="fixed inset-0 m-auto max-h-[88dvh] w-[calc(100%-1rem)] max-w-5xl overflow-y-auto overscroll-contain rounded-xl border border-white/15 bg-[#16161f] text-gray-100 shadow-2xl backdrop:bg-black/75 sm:w-[calc(100%-2rem)]">
+                <header className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-white/10 bg-[#16161f] p-3 sm:px-4">
+                    <div className="min-w-0">
+                        <h3 id={titleId} className="text-base font-bold">{mode} · Final boards</h3>
+                        <p className="mt-0.5 text-xs text-gray-400">
+                            {setLabel(match.setKey)} · {patch}{date && <> · <time dateTime={date.toISOString()}>{MATCH_DATE.format(date)}</time></>}
+                        </p>
+                    </div>
+                    <form method="dialog" className="shrink-0">
+                        <button type="submit" aria-label="Close final boards" className="grid size-8 place-items-center rounded-md border border-white/15 text-xl leading-none text-gray-200 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400">×</button>
+                    </form>
+                </header>
+                {open && <ol className="divide-y divide-white/10" aria-label="Lobby final boards">
+                    {[...match.participants].sort((a, b) => (a.placement || Infinity) - (b.placement || Infinity)).map(participant => (
+                        <MatchBoard key={participant.puuid} player={participant} isMe={participant.puuid === player.puuid} />
+                    ))}
+                </ol>}
+            </dialog>
+        </article>
     );
 }
 
