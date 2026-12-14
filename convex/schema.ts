@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
 import { cmsRole, contentKind, contentValue } from './contentModel'
+import { rankPoint, trackedIdentity } from './rankHistoryModel'
 import { metaMatch, metaSnapshot, metaVisibility } from './vnMetaModel'
 import type { Infer } from 'convex/values'
 
@@ -154,6 +155,22 @@ export default defineSchema({
     leaseUntil: v.number(),
     nextAttemptAt: v.number(),
     publishedSlot: v.optional(v.number()),
+  }),
+  tftRankTrackedPlayers: defineTable({
+    ...trackedIdentity.fields,
+    active: v.boolean(),
+    version: v.number(),
+    lastCheckedAt: v.number(),
+  }).index('by_platform_puuid', ['platform', 'puuid']),
+  tftRankSnapshots: defineTable({
+    playerId: v.id('tftRankTrackedPlayers'),
+    ...rankPoint.fields,
+  }).index('by_player_time', ['playerId', 'observedAt'])
+    .index('by_time', ['observedAt']),
+  tftRankCollection: defineTable({
+    generation: v.number(),
+    leaseUntil: v.number(),
+    retryAt: v.number(),
   }),
 })
 

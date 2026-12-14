@@ -10,7 +10,7 @@ export function CmsClerkProvider({ children }: { children: ReactNode }) {
     return <ClerkProvider publishableKey={publishableKey}>{children}</ClerkProvider>
 }
 
-type GoogleSignInOptions = { returnTo: '/cms' | '/meta/vn'; description: string }
+type GoogleSignInOptions = { returnTo: '/cms' | '/meta/vn' | '/stats/rank-history'; description: string }
 type SessionProps = GoogleSignInOptions & { children: (signOut: () => void) => ReactNode }
 
 function GoogleButton({ returnTo, description }: GoogleSignInOptions) {
@@ -25,7 +25,8 @@ function GoogleButton({ returnTo, description }: GoogleSignInOptions) {
         try {
             await signIn.authenticateWithRedirect({
                 strategy: 'oauth_google',
-                redirectUrl: returnTo === '/cms' ? '/sso-callback' : '/sso-callback?destination=vn-meta',
+                redirectUrl: returnTo === '/cms' ? '/sso-callback' :
+                    returnTo === '/meta/vn' ? '/sso-callback?destination=vn-meta' : '/sso-callback?destination=rank-history',
                 redirectUrlComplete: returnTo,
             })
         } catch {

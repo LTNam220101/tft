@@ -202,6 +202,7 @@ function Stat({ label, value, detail }: { label: string; value: string | number;
 
 function SampleOverview({ summary }: { summary: MatchSummary }) {
     const { placement, games, firstPlaces } = summary;
+    const maxPlacementCount = placement ? Math.max(...placement.distribution) : 1;
     return (
         <section aria-labelledby="sample-performance">
             <h2 id="sample-performance" className="mb-2 text-sm font-semibold text-gray-200">Sample performance</h2>
@@ -222,14 +223,19 @@ function SampleOverview({ summary }: { summary: MatchSummary }) {
                             {placement ? "Placement distribution" : "Games by mode"}
                         </summary>
                         {placement ? (
-                            <ul className="mt-1 grid grid-cols-4 gap-1.5 sm:grid-cols-8">
+                            <ol aria-label="Games by placement" className="mt-2 grid grid-cols-8 gap-1.5 text-center tabular-nums">
                                 {placement.distribution.map((count, index) => (
-                                    <li key={index} className="flex items-center justify-between gap-1 rounded bg-white/5 px-2 py-1 tabular-nums">
-                                        <span className="text-gray-400">#{index + 1}</span>
+                                    <li key={index} className="min-w-0">
+                                        <span className="sr-only">Placement {index + 1}: </span>
                                         <span>{count}<span className="sr-only"> games</span></span>
+                                        <div aria-hidden="true" className="mt-1 flex h-12 items-end rounded-sm bg-white/5">
+                                            <span className={`w-full rounded-sm ${index < 4 ? "bg-amber-400/80" : "bg-slate-400/70"}`}
+                                                style={{ height: `${100 * count / maxPlacementCount}%` }} />
+                                        </div>
+                                        <span aria-hidden="true" className="text-gray-400">#{index + 1}</span>
                                     </li>
                                 ))}
-                            </ul>
+                            </ol>
                         ) : (
                             <ul className="mt-1 flex flex-wrap gap-1.5">
                                 {summary.queues.map(([queueId, count]) => (
@@ -246,27 +252,49 @@ function SampleOverview({ summary }: { summary: MatchSummary }) {
     );
 }
 
+const placementY = (place: number) => 16 + (place - 1) * 18;
+
 function RecentPlacements({ matches }: { matches: ReadonlyArray<MatchEntry> }) {
+    const recent = matches.slice(0, 20).reverse();
+    const points = recent.map(({ id, player, queueId }, index) => {
+        const place = player.placement;
+        if ((queueId !== RANKED_QUEUE && queueId !== 1090) || !Number.isInteger(place) || place < 1 || place > 8) return null;
+        return { id, queueId, place, x: 38 + index * 342 / Math.max(1, recent.length - 1), y: placementY(place) };
+    });
     return (
-        <section aria-labelledby="recent-placements" className={`${PANEL} flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2.5`}>
-            <div>
-                <h2 id="recent-placements" className="text-sm font-semibold">Recent placements</h2>
-                <p className="text-xs text-gray-400">Newest first</p>
-            </div>
-            <ol className="flex flex-wrap gap-1.5">
-                {matches.slice(0, 10).map(({ id, player, queueId }, index) => {
-                    const place = player.placement;
-                    const label = `Match ${index + 1} · ${queueLabel(queueId)} · ${place > 0 ? `Placement ${place}` : "Placement unavailable"}`;
-                    return (
-                        <li key={id}>
-                            <a href={`#${matchAnchor(id)}`} aria-label={label} title={label}
-                                className={`grid size-8 place-items-center rounded-md text-sm font-bold tabular-nums hover:ring-1 hover:ring-amber-300 focus-visible:outline focus-visible:outline-amber-300 ${placementTone(place)}`}>
-                                {place > 0 ? place : "—"}
-                            </a>
-                        </li>
-                    );
-                })}
-            </ol>
+        <section aria-labelledby="recent-placements" className={`${PANEL} px-3 py-3 sm:px-4`}>
+            <h2 id="recent-placements" className="text-sm font-semibold">Recent placements</h2>
+            {points.some(Boolean) ? (
+                <>
+                    <p className="mt-1 text-xs text-gray-400">Last {recent.length} selected games, oldest to newest. Open a point to jump to its match.</p>
+                    <svg viewBox="0 0 396 156" role="group" aria-label="Placement over time, first place at the top" className="mt-2 block h-auto w-full max-w-3xl overflow-visible">
+                        <rect x="31" y="7" width="357" height="72" rx="4" className="fill-amber-400/10" />
+                        {Array.from({ length: 8 }, (_, index) => {
+                            const place = index + 1;
+                            const y = placementY(place);
+                            return <g key={place} aria-hidden="true" className="text-gray-400">
+                                <line x1="31" x2="388" y1={y} y2={y} stroke="currentColor" strokeOpacity=".2" />
+                                <text x="0" y={y + 4} fontSize="12" fill="currentColor">#{place}</text>
+                            </g>;
+                        })}
+                        {points.map((point, index) => {
+                            if (!point) return null;
+                            const previous = points[index - 1];
+                            const label = `Match ${recent.length - index} · ${queueLabel(point.queueId)} · Placement ${point.place}`;
+                            return <g key={point.id}>
+                                {previous?.queueId === point.queueId && <line aria-hidden="true" x1={previous.x} y1={previous.y} x2={point.x} y2={point.y}
+                                    strokeWidth="2" className="stroke-amber-300/65" />}
+                                <a href={`#${matchAnchor(point.id)}`} aria-label={label} className="group outline-none">
+                                    <title>{label}</title>
+                                    <circle cx={point.x} cy={point.y} r="9" fill="transparent" />
+                                    <circle cx={point.x} cy={point.y} r="4" strokeWidth="2" className={`${point.place <= 4 ? "fill-amber-400" : "fill-slate-300"} stroke-[#12121a] group-hover:stroke-white group-focus-visible:stroke-white`} />
+                                </a>
+                            </g>;
+                        })}
+                    </svg>
+                    {points.some(point => point === null) && <p className="text-xs text-gray-400">Gaps mark other modes or missing placements.</p>}
+                </>
+            ) : <p className="mt-1 text-xs text-gray-400">No Ranked or Normal placements in the recent sample.</p>}
         </section>
     );
 }
