@@ -42,3 +42,37 @@ export function planEconomy({ gold, spend, rounds, target, baseIncome, bonusInco
 
     return { timeline, hold, planned, maxSpend, interestLost: hold - planned - spend }
 }
+
+type LevelTimingInput = Pick<EconomyInput, 'gold' | 'rounds' | 'baseIncome' | 'bonusIncome'> & {
+    level: number
+    xp: number
+    targetLevel: number
+    reserve: number
+    xpPerRound: number
+}
+
+type XpRules = { toNext: Readonly<Record<number, number>>; maxLevel: number; amount: number; cost: number }
+
+export function planLevelTiming(input: LevelTimingInput, rules: XpRules) {
+    let required = 0
+    for (let level = input.level; level < input.targetLevel; level++) required += rules.toNext[level]
+
+    let gold = input.gold
+    const income = input.baseIncome + input.bonusIncome
+    return Array.from({ length: input.rounds + 1 }, (_, round) => {
+        if (round > 0) gold += income + interestOn(gold)
+        const earned = input.xp + round * input.xpPerRound
+        const purchases = Math.max(0, Math.ceil((required - earned) / rules.amount))
+        const xpGold = purchases * rules.cost
+        const afterLevel = gold - xpGold
+        const rollGold = afterLevel >= input.reserve ? afterLevel - input.reserve : null
+
+        let level = input.level
+        let xp = earned + purchases * rules.amount
+        while (level < rules.maxLevel && xp >= rules.toNext[level]) {
+            xp -= rules.toNext[level]
+            level++
+        }
+        return { round, gold, xpGold, afterLevel, rollGold, level, xp: level === rules.maxLevel ? 0 : xp }
+    })
+}
