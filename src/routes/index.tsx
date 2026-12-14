@@ -6,6 +6,7 @@ import { api } from "../../convex/_generated/api";
 import { SMEECH_UNLOCK, getChampionSlotCost, getSetLabel } from "../../convex/gameRules";
 import { buildTraitTooltipRows } from "../traitTooltip";
 import type { CSSProperties } from "react";
+import type { ScoreLine } from "../../convex/optimizerSetBonuses";
 import { getImageUrl } from "~/utils";
 
 const TITLE = "TFT Team Optimizer — T-Flex-T"
@@ -45,6 +46,48 @@ function championTitle(champ: ChampionUnlockNote): string | undefined {
 
 function UnlockBadge() {
     return <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 z-[2] rounded bg-gray-950/90 px-1 text-[10px] text-white ring-1 ring-white/20">🔒</span>;
+}
+
+const SIGNED_POINTS = new Intl.NumberFormat("en", { signDisplay: "exceptZero", maximumFractionDigits: 2 });
+
+function BoardScoreDetails({ score, breakdown }: {
+    score: number;
+    breakdown?: { traits: ReadonlyArray<ScoreLine>; balance: ReadonlyArray<ScoreLine>; adjustments: ReadonlyArray<ScoreLine> };
+}) {
+    const [expanded, setExpanded] = useState(false);
+    if (!breakdown) return null;
+    return <details onToggle={(event) => setExpanded(event.currentTarget.open)}
+        className="mb-4 rounded-lg border border-white/10 bg-[#101018] px-3 text-sm">
+        <summary className="cursor-pointer py-2 font-semibold text-amber-300">Why {Math.round(score)} power?</summary>
+        {expanded && <div className="space-y-3 pb-3">
+            <p className="text-xs text-gray-300">Power ranks optimizer results, not match win rates. Roles are estimates and contribute only a small adjustment. Main tanks, off-tanks, and bruisers can all cover the frontline.</p>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {([
+                    ["Traits & emblems", breakdown.traits],
+                    ["Team balance", breakdown.balance],
+                    ["Other adjustments", breakdown.adjustments],
+                ] as const).map(([label, lines]) => (
+                    <section key={label} className="min-w-0">
+                        <h4 className="flex items-baseline justify-between gap-2 border-b border-white/10 pb-1 text-xs font-bold text-gray-100">
+                            <span>{label}</span>
+                            <span className="tabular-nums">{SIGNED_POINTS.format(lines.reduce((sum, line) => sum + line.points, 0))}</span>
+                        </h4>
+                        <dl className="mt-1 space-y-1 text-xs text-gray-300">
+                            {lines.map(({ label: reason, points }, index) => (
+                                <div key={`${reason}:${index}`} className="flex items-baseline justify-between gap-2">
+                                    <dt>{reason}</dt>
+                                    <dd className={`shrink-0 font-semibold tabular-nums ${points < 0 ? "text-rose-300" : "text-emerald-300"}`}>
+                                        {SIGNED_POINTS.format(points)}
+                                    </dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </section>
+                ))}
+            </div>
+            {!Number.isInteger(score) && <p className="text-xs text-gray-400">Power is rounded to the nearest whole point.</p>}
+        </div>}
+    </details>;
 }
 
 function ChampionResultTooltip({ champion, anchor }: { champion: ChampionUnlockNote; anchor: DOMRect }) {
@@ -803,6 +846,8 @@ function HomeComponent() {
                                             })}
                                         </div>
                                     </div>
+
+                                    <BoardScoreDetails score={team.score} breakdown={team.scoreBreakdown} />
 
                                     <div className="grid grid-cols-4 sm:grid-cols-5 md:grid-cols-8 gap-3">
                                         {team.champions.map((champ: any) => {

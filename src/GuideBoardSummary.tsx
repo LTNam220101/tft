@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { getChampionSlotCost, getChampionTraitAmount } from '../convex/gameRules'
-import { countActiveDefensiveTraits, evaluateTeamCompositionBalance } from '../convex/optimizerRoles'
+import { evaluateTeamCompositionBalance } from '../convex/optimizerRoles'
 import { scoreCoreTraitContribution } from '../convex/optimizerSetBonuses'
 import type { Doc } from '../convex/_generated/dataModel'
 import { getImageUrl } from '~/utils'
@@ -30,14 +30,15 @@ export function GuideBoardSummary({ championKeys, champions, traits, level }: {
             const tiers = trait?.effects?.filter(effect => typeof effect.min_units === 'number' && count >= effect.min_units).length ?? 0
             return trait && tiers > 0 ? [{ key, trait, count, tiers }] : []
         }).sort((a, b) => Number(!!a.trait.unique) - Number(!!b.trait.unique) || b.tiers - a.tiers || b.count - a.count)
-        const balance = evaluateTeamCompositionBalance(team, slots, level, countActiveDefensiveTraits(counts, traits))
+        const balance = evaluateTeamCompositionBalance(team, slots, level)
         const score = Math.round(gold + scoreCoreTraitContribution(counts, traits, 'deep', {}) + balance.scoreDelta)
         return { active, balance, slots, score }
     }, [championKeys, champions, traits, level])
 
     if (!summary) return <p className="text-xs text-gray-400">Board assessment unavailable: missing champions.</p>
     const { active, balance, slots, score } = summary
-    const assessment = balance.tankCount === 0 ? 'No main tank' : balance.carryCount === 0 ? 'No carry' : balance.frontlineScore < 2 ? 'Light frontline' : 'Tank and carry present'
+    const assessment = balance.frontlineScore < 2 ? 'Light estimated frontline'
+        : balance.carryCount === 0 && balance.bruiserCount === 0 ? 'No estimated damage role' : 'Frontline and damage roles covered'
     return <div className="space-y-2 border-y border-white/10 py-2">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs">
             <strong className="text-amber-200" title="Heuristic from trait breakpoints, unit costs and role balance. Not a win-rate estimate.">Board power: {score}</strong>

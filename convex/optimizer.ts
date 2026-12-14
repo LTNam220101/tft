@@ -1,23 +1,25 @@
-import type { CompositionBalance } from './optimizerRoles'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import { action } from './_generated/server'
-import type { ActionCtx } from './_generated/server'
 import { loadActiveSetData } from './activeSet'
 import {
   applyMissFortuneOptionalTraitToCounts,
   teamHasMissFortune,
 } from './optimizerMissFortune'
 import {
-  countActiveDefensiveTraits,
   evaluateTeamCompositionBalance,
   getChampionRole,
 } from './optimizerRoles'
 import { COLLAB_TRAIT_ID, SMEECH_UNLOCK, getChampionSlotCost, getChampionTraitAmount, getEmblemTraitAmount } from './gameRules'
 import {
+  highCostUnitPenalty,
+  recordScore,
   scoreCoreTraitContribution,
   setSpecificTeamScoreDelta,
 } from './optimizerSetBonuses'
+import type { ActionCtx } from './_generated/server'
+import type { CompositionBalance } from './optimizerRoles'
+import type { ScoreLine } from './optimizerSetBonuses'
 
 async function getCollabKeys(ctx: ActionCtx, setKey: string, key: string): Promise<Set<string>> {
   const members: Array<string> = await ctx.runQuery(internal.content.collabMembers, { setKey, key })
@@ -26,6 +28,12 @@ async function getCollabKeys(ctx: ActionCtx, setKey: string, key: string): Promi
 
 /** Minimum distinct active region traits for `suggestWorldRunes` (tune per set if the mode rules change). */
 const WORLD_RUNE_MIN_ACTIVE_REGIONS = 4
+
+type ScoreBreakdown = {
+  traits: Array<ScoreLine>
+  balance: Array<ScoreLine>
+  adjustments: Array<ScoreLine>
+}
 
 export const suggestTeams = action({
   args: {
@@ -118,7 +126,6 @@ export const suggestTeams = action({
       score: number
       key: string
       mfBranch: string | null
-      balance: CompositionBalance
       slots: number
     }> = [
       {
@@ -131,19 +138,6 @@ export const suggestTeams = action({
           .sort()
           .join(','),
         mfBranch: null,
-        balance: {
-          scoreDelta: 0,
-          tankCount: 0,
-          bruiserCount: 0,
-          frontlineCount: 0,
-          frontlineScore: 0,
-          carryCount: 0,
-          adCarryCount: 0,
-          apCarryCount: 0,
-          damageFocus: 'none',
-          supportCount: 0,
-          status: 'balanced',
-        },
         slots: initialSlots,
       },
     ]
@@ -161,7 +155,6 @@ export const suggestTeams = action({
       findingSmeech,
     )
     beam[0].score = initialScoreObj.score
-    beam[0].balance = initialScoreObj.balance
 
     const beamWidth = findingSmeech ? 140 : 60
     const maxSteps = Math.max(0, targetSlots - initialSlots)
@@ -178,7 +171,6 @@ export const suggestTeams = action({
         nativeCounts: Record<string, number>
         key: string
         mfBranch: string | null
-        balance: CompositionBalance
         slots: number
       }> = []
       const seenKeys = new Set<string>()
@@ -244,7 +236,7 @@ export const suggestTeams = action({
 
           const newSlots = state.slots + candidateSlots
 
-          const { score, balance } = calculateTeamScoreFromCounts(
+          const { score } = calculateTeamScoreFromCounts(
             newNativeCounts,
             newSlots,
             emblemCounts,
@@ -264,7 +256,6 @@ export const suggestTeams = action({
             nativeCounts: newNativeCounts,
             key: dedupeKey,
             mfBranch,
-            balance,
             slots: newSlots,
           })
         }
@@ -284,29 +275,40 @@ export const suggestTeams = action({
     const fullStates = beam.filter((state) => state.slots >= targetSlots)
     const finalBeam = findingSmeech || fullStates.length > 0 ? fullStates : beam
 
-    return finalBeam.map((state) => ({
-      champions: state.champions.map((champ: any) => ({
-        ...champ,
-        role: getChampionRole(champ),
-        slotCost: getChampionSlotCost(champ),
-      })),
-      score: state.score,
-      balance: state.balance,
-      slots: state.slots,
-      activeTraits: getActiveTraitsFromCounts(
+    return finalBeam.flatMap((state) => {
+      const activeTraits = getActiveTraitsFromCounts(
         state.nativeCounts,
         state.slots,
         emblemCounts,
         traitMap,
         setKey,
         state.champions,
-        state.mfBranch ?? null,
+        state.mfBranch,
         championStars,
-      ),
-      ...(state.mfBranch != null ? { missFortuneBranch: state.mfBranch } : {}),
-    }))
-      .filter((board) => !findingSmeech ||
-        board.activeTraits.filter((t) => !t.unique && t.tier > 0).length >= SMEECH_UNLOCK.activeTraits)
+      )
+      if (findingSmeech && activeTraits.filter((t) => !t.unique && t.tier > 0).length < SMEECH_UNLOCK.activeTraits) {
+        return []
+      }
+
+      const scoreBreakdown: ScoreBreakdown = { traits: [], balance: [], adjustments: [] }
+      const { score, balance } = calculateTeamScoreFromCounts(
+        state.nativeCounts, state.slots, emblemCounts, traitMap, mode,
+        state.champions, setKey, targetSlots, championStars, findingSmeech, scoreBreakdown,
+      )
+      return [{
+        champions: state.champions.map((champ: any) => ({
+          ...champ,
+          role: getChampionRole(champ),
+          slotCost: getChampionSlotCost(champ),
+        })),
+        score,
+        balance,
+        scoreBreakdown,
+        slots: state.slots,
+        activeTraits,
+        ...(state.mfBranch != null ? { missFortuneBranch: state.mfBranch } : {}),
+      }]
+    })
   },
 })
 
@@ -529,7 +531,7 @@ function countsWithEmblems(
 /**
  * @param teamSize Current roster length (beam step) — emblem slots.
  * @param targetTeamSize Requested final board size — 4★/5★ cost penalties.
- * @param mfOptionalTrait Set 17: MF optional trait id for this beam branch (`null` if N/A).
+ * @param breakdown Collect scoring details only for boards returned to the caller.
  */
 function calculateTeamScoreFromCounts(
   nativeCounts: Record<string, number>,
@@ -542,6 +544,7 @@ function calculateTeamScoreFromCounts(
   targetTeamSize: number,
   championStars: Record<string, number>,
   findingSmeech: boolean,
+  breakdown?: ScoreBreakdown,
 ): { score: number; balance: CompositionBalance } {
   const rawTraitCounts = countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
 
@@ -550,43 +553,36 @@ function calculateTeamScoreFromCounts(
     traitMap,
     mode,
     emblemCounts,
+    breakdown?.traits,
   )
 
-  totalScore += setSpecificTeamScoreDelta(
+  const setDelta = setSpecificTeamScoreDelta(
     setKey,
     rawTraitCounts,
     traitMap,
     team,
   )
 
-  // Cost Penalty
+  totalScore += setDelta
+  if (breakdown) recordScore(breakdown.adjustments, 'Set-specific rules', setDelta)
+
+  let rosterCost = 0
+  let tierPenalty = 0
   for (const c of team) {
-    totalScore += c.cost
+    rosterCost += c.cost
+    tierPenalty += highCostUnitPenalty(c, targetTeamSize)
+  }
+  totalScore += rosterCost + tierPenalty
+  if (breakdown) {
+    recordScore(breakdown.adjustments, 'Champion gold cost', rosterCost)
+    recordScore(breakdown.adjustments, `High-cost unit penalty at level ${targetTeamSize}`, tierPenalty)
   }
 
-  // Cost-tier penalty only when optimizing *for* that final board size (not at intermediate beam steps).
-  if (targetTeamSize === 7) {
-    for (const c of team) {
-      const cost = c.cost ?? 0
-      if (cost >= 5) totalScore -= 50
-      else if (cost === 4) totalScore -= 16
-    }
-  } else if (targetTeamSize === 8) {
-    for (const c of team) {
-      if ((c.cost ?? 0) >= 5) totalScore -= 25
-    }
-  }
-
-  // Tactical board composition evaluation: tank/frontline vs carry/backline balance
-  const activeDefensiveTraitsCount = countActiveDefensiveTraits(
-    rawTraitCounts,
-    traitMap,
-  )
   const balance = evaluateTeamCompositionBalance(
     team,
     teamSize,
     targetTeamSize,
-    activeDefensiveTraitsCount,
+    breakdown?.balance,
   )
   totalScore += balance.scoreDelta
 
@@ -597,7 +593,12 @@ function calculateTeamScoreFromCounts(
       const trait = traitMap.get(traitId)
       const first = trait?.effects?.[0]?.min_units
       if (!trait || trait.unique || !first) continue
-      totalScore += count >= first ? 200 : 20 * count / first
+      const points = count >= first ? 200 : 20 * count / first
+      totalScore += points
+      if (breakdown) {
+        const name = trait.name ?? traitId
+        recordScore(breakdown.adjustments, `Smeech: ${name} ${count}/${first}`, points)
+      }
     }
   }
 
