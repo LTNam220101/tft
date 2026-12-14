@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ArcadeRouteImport } from './routes/arcade'
 import { Route as BuilderRouteImport } from './routes/builder'
 import { Route as CmsRouteImport } from './routes/cms'
+import { Route as EconomyRouteImport } from './routes/economy'
 import { Route as GuidesRouteImport } from './routes/guides'
 import { Route as ItemsRouteImport } from './routes/items'
 import { Route as RollRouteImport } from './routes/roll'
@@ -41,6 +42,11 @@ const BuilderRoute = BuilderRouteImport.update({
 const CmsRoute = CmsRouteImport.update({
   id: '/cms',
   path: '/cms',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EconomyRoute = EconomyRouteImport.update({
+  id: '/economy',
+  path: '/economy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const GuidesRoute = GuidesRouteImport.update({
@@ -94,6 +100,7 @@ export interface FileRoutesByFullPath {
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
   '/cms': typeof CmsRoute
+  '/economy': typeof EconomyRoute
   '/guides': typeof GuidesRoute
   '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
@@ -109,6 +116,7 @@ export interface FileRoutesByTo {
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
   '/cms': typeof CmsRoute
+  '/economy': typeof EconomyRoute
   '/guides': typeof GuidesRoute
   '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
@@ -125,6 +133,7 @@ export interface FileRoutesById {
   '/arcade': typeof ArcadeRoute
   '/builder': typeof BuilderRoute
   '/cms': typeof CmsRoute
+  '/economy': typeof EconomyRoute
   '/guides': typeof GuidesRoute
   '/items': typeof ItemsRoute
   '/roll': typeof RollRoute
@@ -142,6 +151,7 @@ export interface FileRouteTypes {
     | '/arcade'
     | '/builder'
     | '/cms'
+    | '/economy'
     | '/guides'
     | '/items'
     | '/roll'
@@ -157,6 +167,7 @@ export interface FileRouteTypes {
     | '/arcade'
     | '/builder'
     | '/cms'
+    | '/economy'
     | '/guides'
     | '/items'
     | '/roll'
@@ -172,6 +183,7 @@ export interface FileRouteTypes {
     | '/arcade'
     | '/builder'
     | '/cms'
+    | '/economy'
     | '/guides'
     | '/items'
     | '/roll'
@@ -188,6 +200,7 @@ export interface RootRouteChildren {
   ArcadeRoute: typeof ArcadeRoute
   BuilderRoute: typeof BuilderRoute
   CmsRoute: typeof CmsRoute
+  EconomyRoute: typeof EconomyRoute
   GuidesRoute: typeof GuidesRoute
   ItemsRoute: typeof ItemsRoute
   RollRoute: typeof RollRoute
@@ -227,6 +240,13 @@ declare module '@tanstack/react-router' {
       path: '/cms'
       fullPath: '/cms'
       preLoaderRoute: typeof CmsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/economy': {
+      id: '/economy'
+      path: '/economy'
+      fullPath: '/economy'
+      preLoaderRoute: typeof EconomyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/guides': {
@@ -300,6 +320,7 @@ const rootRouteChildren: RootRouteChildren = {
   ArcadeRoute: ArcadeRoute,
   BuilderRoute: BuilderRoute,
   CmsRoute: CmsRoute,
+  EconomyRoute: EconomyRoute,
   GuidesRoute: GuidesRoute,
   ItemsRoute: ItemsRoute,
   RollRoute: RollRoute,

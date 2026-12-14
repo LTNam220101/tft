@@ -30,7 +30,8 @@ const metaRow = v.object({
     top4: v.number(),
     wins: v.number(),
     placementSum: v.number(),
-    coreUnits: v.optional(v.array(v.string())),
+    coreUnits: v.optional(v.array(v.string())), // Snapshots published before full lineups.
+    lineup: v.optional(v.array(v.string())),
     traitIds: v.optional(v.array(v.string())),
 })
 

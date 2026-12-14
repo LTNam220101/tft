@@ -106,12 +106,12 @@ function compTitle(row: MetaRow, champions: CatalogIndex, traits: CatalogIndex) 
     return names.join(" · ") || "Observed comp";
 }
 
-function CorePortraits({ ids, champions }: { ids: ReadonlyArray<string>; champions: CatalogIndex }) {
-    return <ul role="list" className="mt-1.5 flex flex-wrap gap-1" aria-label="Recurring core units">
-        {ids.map(id => {
+function LineupPortraits({ ids, champions, label }: { ids: ReadonlyArray<string>; champions: CatalogIndex; label: string }) {
+    return <ul role="list" className="mt-1.5 flex flex-wrap gap-1" aria-label={label}>
+        {ids.map((id, index) => {
             const asset = champions.get(id);
             const name = asset?.name || id;
-            return <li key={id} title={name} className="flex">
+            return <li key={`${id}:${index}`} title={name} className="flex">
                 <Icon name={name} path={asset?.iconPath} portrait />
                 <span className="sr-only">{name}</span>
             </li>;
@@ -158,13 +158,15 @@ function RankingList({ view, ranked, boards, champions, traits, getAsset }: {
                 {ranked.slice(0, shown).map((row, index) => {
                     const asset = view === "comps" ? undefined : getAsset(row.id);
                     const title = view === "comps" ? compTitle(row, champions, traits) : asset?.name || row.id;
+                    const lineup = view === "comps" ? row.lineup ?? row.coreUnits : undefined;
                     return <li key={row.id} className={`${ROW} grid py-2.5 hover:bg-white/[0.03]`}>
                         <div className="flex min-w-0 items-center gap-2">
                             <span aria-hidden="true" className="w-6 shrink-0 text-center text-xs font-semibold tabular-nums text-gray-400">{index + 1}</span>
                             {view !== "comps" && <Icon name={title} path={asset?.iconPath} />}
                             <div className="min-w-0">
                                 <h3 className="text-sm font-semibold wrap-anywhere">{title}</h3>
-                                {view === "comps" && !!row.coreUnits?.length && <CorePortraits ids={row.coreUnits} champions={champions} />}
+                                {!!lineup?.length && <LineupPortraits ids={lineup} champions={champions}
+                                    label={row.lineup ? "Example final board" : "Core units only (older snapshot)"} />}
                             </div>
                         </div>
                         <RankingMetrics row={row} boards={boards} />
@@ -229,7 +231,7 @@ export function VnMetaRankings({ snapshot }: { snapshot?: MetaSnapshot | null })
     const filtered = term ? ranked.filter(row => {
         if (view !== "comps") return (getAsset(row.id)?.name || row.id).toLowerCase().includes(term);
         return compTitle(row, championById, traitById).toLowerCase().includes(term) ||
-            row.coreUnits?.some(id => (championById.get(id)?.name || id).toLowerCase().includes(term));
+            (row.lineup ?? row.coreUnits)?.some(id => (championById.get(id)?.name || id).toLowerCase().includes(term));
     }) : ranked;
     const loadingCatalog = (needsChampions && champions === undefined) || (needsTraits && traits === undefined) || (view === "items" && items === undefined);
 
@@ -274,7 +276,7 @@ export function VnMetaRankings({ snapshot }: { snapshot?: MetaSnapshot | null })
                     <label className="col-span-2 min-w-0 text-xs font-semibold text-gray-400 sm:col-span-1">
                         Search {tab.label.toLowerCase()}
                         <input type="search" name="rankingSearch" className={FIELD} value={search}
-                            placeholder={view === "comps" ? "Comp name or core unit" : "Search by name"}
+                            placeholder={view === "comps" ? "Comp name or unit" : "Search by name"}
                             onChange={event => setSearch(event.currentTarget.value)} />
                     </label>
                     <label className="min-w-0 text-xs font-semibold text-gray-400">
@@ -307,7 +309,9 @@ export function VnMetaRankings({ snapshot }: { snapshot?: MetaSnapshot | null })
                 <p className="text-xs leading-relaxed text-gray-400">
                     Lists contain the most frequently observed entries. Pick rate is the share of all sampled final boards with the entry. Top 4, win rate, and average place use only boards with the entry. <span className="text-amber-200">*</span> Fewer than {MIN_SAMPLE} boards.
                 </p>
-                {view === "comps" && <p className="text-xs leading-relaxed text-gray-400">Comps are grouped by signature traits, or by a primary trait and a key equipped unit. Some boards don’t fit either pattern. Core portraits show recurring units from sampled final boards, not complete lineups or positioning.</p>}
+                {view === "comps" && <p className="text-xs leading-relaxed text-gray-400">Comps are grouped by signature traits, or by a primary trait and a key equipped unit. Portraits show an example final board from the group, not its positioning or a required lineup.
+                    {snapshot.comps.some(row => !row.lineup && row.coreUnits?.length) && " This snapshot only has core units; full boards will appear after the next refresh."}
+                </p>}
             </div>}
         </section>)}
     </section>;

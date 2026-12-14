@@ -69,11 +69,11 @@ test('normalizes duplicate IDs and counts only distinct valid board observations
   assert.deepEqual(result.items, [{ id: 'item', games: 2, top4: 1, wins: 1, placementSum: 8 }])
   assert.deepEqual(result.comps, [{
     id: 'active:main', games: 1, top4: 1, wins: 1, placementSum: 1,
-    traitIds: ['active'], coreUnits: ['ally', 'main'],
+    traitIds: ['active'], lineup: ['ally', 'main', 'main'],
   }])
 })
 
-test('ranks trait tiers before unit counts, ignores uniques for grouping, and derives cores by frequency', () => {
+test('ranks trait tiers before unit counts and ignores uniques for grouping', () => {
   const traits = [
     trait('Special', 4, 9), trait('Solo', 4, 1), trait('Bronze', 1, 8),
     trait('Vertical', 3, 5), trait('vertical', 1, 3), trait('Minor Silver', 2, 2), trait('Secondary', 2, 4),
@@ -92,10 +92,25 @@ test('ranks trait tiers before unit counts, ignores uniques for grouping, and de
 
   assert.equal(result.boards, 4)
   assert.deepEqual(result.comps, [
-    { id: 'secondary+vertical', games: 2, top4: 1, wins: 1, placementSum: 9, traitIds: ['secondary', 'vertical'], coreUnits: ['z-core', 'alpha', 'beta'] },
-    { id: 'vertical:equipped', games: 1, top4: 1, wins: 0, placementSum: 2, traitIds: ['vertical'], coreUnits: ['equipped', 'filler'] },
+    { id: 'secondary+vertical', games: 2, top4: 1, wins: 1, placementSum: 9, traitIds: ['secondary', 'vertical'], lineup: ['alpha', 'alpha', 'alpha', 'z-core', 'z-core'] },
+    { id: 'vertical:equipped', games: 1, top4: 1, wins: 0, placementSum: 2, traitIds: ['vertical'], lineup: ['equipped', 'filler'] },
   ])
   assert.equal(result.traits.find(row => row.id === 'special').games, 2)
+})
+
+test('shows the full most-played lineup, including duplicate units, without mixing variants', () => {
+  const traits = [trait('Primary', 3, 5), trait('Secondary', 2, 4)]
+  const lineup = ['a', 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i']
+  const result = snapshots([match('VN2_1', NOW, ['gold-platinum'], [
+    board(1, [...lineup.slice(1), 'variant'].map(id => unit(id)), traits),
+    board(2, lineup.map(id => unit(id)), traits),
+    board(3, [...lineup].reverse().map(id => unit(id)), traits),
+  ])]).get('7d/all')
+
+  assert.deepEqual(result.comps[0], {
+    id: 'primary+secondary', games: 3, top4: 3, wins: 1, placementSum: 6,
+    traitIds: ['primary', 'secondary'], lineup,
+  })
 })
 
 test('breaks carry and row ties independently of upstream order and retains one-game archetypes', () => {

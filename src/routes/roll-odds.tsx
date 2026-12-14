@@ -13,13 +13,26 @@ import { ROLL_ODDS_MAX_TARGETS } from "~/rollGame/odds";
 const TITLE = "TFT Roll Odds Calculator — T-Flex-T";
 const DESCRIPTION = "Compare your TFT comp’s upgrade odds if you roll now or buy XP and roll at the next level.";
 
+type RollSearch = { comp?: string; gold?: number; level?: number; xp?: number };
+
+function integerInRange(value: unknown, min: number, max: number) {
+    return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max ? value : undefined;
+}
+
 export const Route = createFileRoute("/roll-odds")({
     head: () => ({
         meta: [{ title: TITLE }, { name: "description", content: DESCRIPTION }],
         links: [{ rel: "canonical", href: "https://tflext.gnoulman.com/roll-odds" }],
     }),
-    validateSearch: (search: Record<string, unknown>): { comp?: string } =>
-        typeof search.comp === "string" ? { comp: search.comp } : {},
+    validateSearch: (search: Record<string, unknown>): RollSearch => {
+        const { comp, gold, level, xp } = search;
+        return {
+            comp: typeof comp === "string" ? comp : undefined,
+            gold: integerInRange(gold, 0, 500),
+            level: integerInRange(level, 1, MAX_LEVEL),
+            xp: integerInRange(xp, 0, Number.MAX_SAFE_INTEGER),
+        };
+    },
     component: RollOddsPage,
 });
 
@@ -143,7 +156,7 @@ function PlanCard({ title, plan, targetCount, gold }: {
 
 function RollOddsPage() {
     const activeSet = useQuery(api.sets.getActive);
-    const { comp } = Route.useSearch();
+    const { comp, gold, level, xp } = Route.useSearch();
     return (
         <main className="mx-auto max-w-4xl px-4 py-8 text-gray-100 sm:px-6">
             <header className="mb-5">
@@ -152,34 +165,35 @@ function RollOddsPage() {
                 <p className="mt-2 text-sm text-gray-400">{DESCRIPTION} Enter your shop and lobby state manually.</p>
             </header>
             {activeSet === undefined ? <p className="text-sm text-gray-400">Loading active set…</p>
-                : activeSet ? <SetCalculator key={`${activeSet.setKey}:${comp ?? ""}`} setKey={activeSet.setKey} comp={comp} />
+                : activeSet ? <SetCalculator key={JSON.stringify([activeSet.setKey, comp, gold, level, xp])} setKey={activeSet.setKey} seed={{ comp, gold, level, xp }} />
                 : <p className="text-sm text-gray-400">No active set configured.</p>}
             <nav aria-label="Team tools" className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold text-amber-400">
                 <Link to="/builder" className="hover:text-amber-200">Team Builder</Link>
                 <Link to="/roll" className="hover:text-amber-200">Comp Roll Simulator</Link>
+                <Link to="/economy" className="hover:text-amber-200">Economy Planner</Link>
             </nav>
         </main>
     );
 }
 
-function SetCalculator({ setKey, comp }: { setKey: string; comp?: string }) {
+function SetCalculator({ setKey, seed }: { setKey: string; seed: RollSearch }) {
     const champions = useQuery(api.queries.listChampions, { setKey });
     const rules = getRollRules(setKey);
     const catalog = useMemo(() => champions && buildCatalog(champions, rules), [champions, rules]);
     if (!catalog) return <p className="text-sm text-gray-400">Loading champions…</p>;
     if (catalog.byKey.size === 0) return <p className="text-sm text-gray-400">No rollable champions are available in this set.</p>;
-    return <Calculator catalog={catalog} rules={rules} comp={comp} />;
+    return <Calculator catalog={catalog} rules={rules} seed={seed} />;
 }
 
-function Calculator({ catalog, rules, comp }: { catalog: Catalog; rules: RollRules; comp?: string }) {
-    const [targets, setTargets] = useState<Array<Target>>(() => decodeComp(comp)
+function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRules; seed: RollSearch }) {
+    const [targets, setTargets] = useState<Array<Target>>(() => decodeComp(seed.comp)
         .filter(({ key }) => catalog.byKey.has(key))
         .slice(0, ROLL_ODDS_MAX_TARGETS)
         .map(({ key, star }) => ({ key, star: star === 3 ? 3 : star === 2 ? 2 : 1, owned: 0, contested: 0 })));
     const [picker, setPicker] = useState("");
-    const [level, setLevel] = useState(7);
-    const [xp, setXp] = useState(0);
-    const [gold, setGold] = useState(50);
+    const [level, setLevel] = useState(seed.level ?? 7);
+    const [xp, setXp] = useState(() => integerInRange(seed.xp, 0, (rules.xpToNext[level] ?? 1) - 1) ?? 0);
+    const [gold, setGold] = useState(seed.gold ?? 50);
     const [otherRemoved, setOtherRemoved] = useState<Pools>([0, 0, 0, 0, 0]);
     const [request, setRequest] = useState<OddsRequest | null>(null);
     const [response, setResponse] = useState<{ request: OddsRequest; result: RollOddsResult | null } | null>(null);
