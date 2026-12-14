@@ -140,6 +140,7 @@ function HomeComponent() {
     const [optMode, setOptMode] = useState<"wide" | "deep" | "bronze">("wide");
     const [collabPresetKey, setCollabPresetKey] = useState("");
     const selectedCollab = collabPresets?.find((entry) => entry.key === collabPresetKey);
+    const collabGuestKeys = useMemo(() => new Set(selectedCollab?.keys), [selectedCollab]);
     const [unlockSmeech, setUnlockSmeech] = useState(false);
     const findingSmeech = isSet19 && unlockSmeech;
     const searchLevel = findingSmeech ? SMEECH_UNLOCK.level : teamSize;
@@ -343,12 +344,15 @@ function HomeComponent() {
     const search = pickerSearch.trim().toLowerCase();
     const matchesSearch = (name?: string) => !search || name?.toLowerCase().includes(search);
     const pickerEmblems = picker === "emblems" ? emblems.filter(({ name }) => matchesSearch(name)) : [];
+    const emblemTraits = useQuery(api.queries.getTraits,
+        activeSet && pickerEmblems.some(({ iconPath }) => !iconPath) ? { setKey: activeSet.setKey } : "skip",
+    );
     const pickerChampions = picker === "include" || picker === "block" ? allChampions.filter((champ) =>
         (pickerCost === null || champ.cost === pickerCost) && matchesSearch(champ.name),
     ) : [];
-    const collabNames = useMemo(() => new Map(allChampions.map((champ) => [champ.key, champ.name])), [allChampions]);
+    const collabChampions = useMemo(() => new Map(allChampions.map((champ) => [champ.key, champ])), [allChampions]);
     const visibleCollabs = picker === "collab" ? collabPresets?.filter((entry) =>
-        matchesSearch(entry.title) || entry.keys.some((key) => matchesSearch(collabNames.get(key))),
+        matchesSearch(entry.title) || entry.keys.some((key) => matchesSearch(collabChampions.get(key)?.name)),
     ) : undefined;
 
     return (
@@ -435,7 +439,16 @@ function HomeComponent() {
                                                             onClick={() => { setCollabPresetKey(entry.key); setResults(null); }}
                                                             className="block w-full rounded-lg border border-white/10 px-2 py-1.5 text-left text-xs hover:bg-white/10 aria-pressed:border-amber-400 aria-pressed:bg-amber-500/15">
                                                             <span className="block font-bold">{entry.title}</span>
-                                                            <span className="text-gray-300">{entry.keys.map((key) => collabNames.get(key) ?? key).join(", ")}</span>
+                                                            <span aria-hidden="true" className="my-1 flex flex-wrap gap-1">
+                                                                {entry.keys.map((key) => {
+                                                                    const champ = collabChampions.get(key);
+                                                                    return champ?.iconPath ? (
+                                                                        <img key={key} src={getImageUrl(champ.iconPath)} alt="" title={champ.name}
+                                                                            loading="lazy" className="size-8 rounded border border-white/15 object-cover" />
+                                                                    ) : null;
+                                                                })}
+                                                            </span>
+                                                            <span className="text-gray-300">{entry.keys.map((key) => collabChampions.get(key)?.name ?? key).join(", ")}</span>
                                                         </button>
                                                     ))}
                                                 </div>
@@ -445,13 +458,19 @@ function HomeComponent() {
                                                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-8 lg:grid-cols-4">
                                                     {pickerEmblems.map((emblem) => {
                                                         const count = getEmblemCount(emblem.key!);
+                                                        const name = emblem.name?.replace(/ emblem$/i, "");
+                                                        const iconPath = emblem.iconPath || emblemTraits?.find(
+                                                            (trait) => trait.name?.toLowerCase() === name?.toLowerCase(),
+                                                        )?.iconPath;
                                                         return (
                                                             <div key={emblem.key} className="relative min-w-0">
                                                                 <button type="button" aria-label={`Add ${emblem.name}`} title={emblem.name}
                                                                     onClick={() => addEmblem(emblem.key!)}
                                                                     className={`w-full rounded-lg border p-1 text-xs hover:bg-white/10 ${count ? "border-amber-400 bg-amber-500/15" : "border-white/10"}`}>
-                                                                    <img src={getImageUrl(emblem.iconPath)} alt="" loading="lazy" className="aspect-square w-full rounded" />
-                                                                    <span className="block truncate">{emblem.name?.replace(/ emblem$/i, "")}</span>
+                                                                    {iconPath ? (
+                                                                        <img src={getImageUrl(iconPath)} alt="" loading="lazy" className="aspect-square w-full rounded" />
+                                                                    ) : <span aria-hidden="true" className="grid aspect-square w-full place-items-center rounded bg-white/5 text-gray-400">—</span>}
+                                                                    <span className="block truncate">{name}</span>
                                                                     {count > 0 && <span className="absolute right-1 top-1 rounded bg-amber-400 px-1 text-xs font-bold text-black">{count}</span>}
                                                                 </button>
                                                                 {count > 0 && (
@@ -464,8 +483,11 @@ function HomeComponent() {
                                                     })}
                                                     {pickerChampions.map((champ) => {
                                                         const selected = (picker === "include" ? selectedChampIds : blockedChampIds).includes(champ._id);
+                                                        const isCollabGuest = isSet19 && champ.key !== undefined && collabGuestKeys.has(champ.key);
+                                                        const title = championTitle(champ);
+                                                        const label = isCollabGuest ? `${champ.name ?? champ.key} · Collab` : champ.name;
                                                         return (
-                                                            <button key={champ._id} type="button" title={championTitle(champ)} aria-label={champ.name} aria-pressed={selected}
+                                                            <button key={champ._id} type="button" title={isCollabGuest ? `${title ?? champ.key}\nCollab: ${selectedCollab?.title}` : title} aria-label={label} aria-pressed={selected}
                                                                 disabled={pickerLocked || (picker === "include" && findingSmeech && champ._id === smeechId)}
                                                                 onClick={() => {
                                                                     if (picker === "include") toggleChamp(champ._id);
@@ -477,6 +499,7 @@ function HomeComponent() {
                                                                     {champ.isLocked && <UnlockBadge />}
                                                                 </span>
                                                                 <span className="block truncate">{champ.name}</span>
+                                                                {isCollabGuest && <span className="mt-0.5 block rounded bg-violet-400/20 px-0.5 text-[10px] font-bold leading-4 text-violet-200">Collab</span>}
                                                             </button>
                                                         );
                                                     })}
