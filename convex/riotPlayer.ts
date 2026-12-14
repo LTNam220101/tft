@@ -1,4 +1,5 @@
 import { ConvexError } from "convex/values";
+import type { RankPoint, TrackedIdentity } from "./rankHistoryModel";
 
 // Account-V1 accepts any account on its three clusters; Match-V1 uses the platform's cluster.
 const matchRegions: Record<string, string> = {
@@ -101,9 +102,22 @@ export type MatchCatalog = {
 };
 
 type RequestOptions = { optional: true } | { notFound: string | null };
-function createRiotClient(apiKey: string, fetchRiot: typeof fetch) {
-    const options: RequestInit = { headers: { "X-Riot-Token": apiKey }, redirect: "error" };
-    return async function get<T>(host: string, path: string, policy: RequestOptions): Promise<T | null> {
+type RiotGet = <T>(host: string, path: string, policy: RequestOptions) => Promise<T | null>;
+
+export class RiotResponseError extends ConvexError<string> {
+    readonly status: number;
+    readonly retryAfter: string | null;
+
+    constructor(message: string, status: number, retryAfter: string | null = null) {
+        super(message);
+        this.status = status;
+        this.retryAfter = retryAfter;
+    }
+}
+
+function createRiotClient(apiKey: string, fetchRiot: typeof fetch, timeoutMs?: number): RiotGet {
+    const baseOptions: RequestInit = { headers: { "X-Riot-Token": apiKey }, redirect: "error" };
+    async function request<T>(host: string, path: string, policy: RequestOptions, options: RequestInit): Promise<T | null> {
         let response: Response;
         try {
             response = await fetchRiot(`https://${host}.api.riotgames.com${path}`, options);
@@ -116,9 +130,9 @@ function createRiotClient(apiKey: string, fetchRiot: typeof fetch) {
             switch (response.status) {
                 case 401:
                 case 403:
-                    throw new ConvexError("The Riot API key is invalid, expired, or lacks access.");
+                    throw new RiotResponseError("The Riot API key is invalid, expired, or lacks access.", response.status);
                 case 429:
-                    throw new ConvexError("Riot rate limit reached. Please try again later.");
+                    throw new RiotResponseError("Riot rate limit reached. Please try again later.", 429, response.headers.get("Retry-After"));
                 case 404:
                     if (policy.notFound === null) return null;
                     throw new ConvexError(policy.notFound);
@@ -134,6 +148,84 @@ function createRiotClient(apiKey: string, fetchRiot: typeof fetch) {
             if ("optional" in policy) return null;
             throw new ConvexError("Riot returned unreadable TFT data. Please try again later.");
         }
+    }
+    return async function get<T>(host: string, path: string, policy: RequestOptions): Promise<T | null> {
+        if (timeoutMs === undefined) return request<T>(host, path, policy, baseOptions);
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+        try {
+            return await request<T>(host, path, policy, { ...baseOptions, signal: controller.signal });
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+}
+
+function riotMatchRegion(platform: string): string {
+    if (!Object.prototype.hasOwnProperty.call(matchRegions, platform)) {
+        throw new ConvexError("Choose a supported TFT platform.");
+    }
+    return matchRegions[platform];
+}
+
+async function resolveRiotAccount(get: RiotGet, matchRegion: string, name: string, tag: string): Promise<RiotAccount> {
+    const accountRegion = matchRegion === "sea" ? "asia" : matchRegion;
+    const account = await get<RiotAccount>(accountRegion,
+        `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`,
+        { notFound: "No player found for that Riot ID." });
+    if (!account?.puuid) throw new ConvexError("Riot did not return a player for that Riot ID.");
+    return account;
+}
+
+function getRiotTftLeagues(get: RiotGet, platform: string, encodedPuuid: string, policy: RequestOptions) {
+    return get<Array<RiotLeagueEntry>>(platform, `/tft/league/v1/by-puuid/${encodedPuuid}`, policy);
+}
+
+const RANK_REQUEST_TIMEOUT_MS = 8_000;
+const MIN_RANK_RETRY_MS = 60_000;
+const RANK_TIER = /^(IRON|BRONZE|SILVER|GOLD|PLATINUM|EMERALD|DIAMOND|MASTER|GRANDMASTER|CHALLENGER)$/;
+const RANK_DIVISION = /^(I|II|III|IV)$/;
+
+function decodeTftRank(input: unknown): RankPoint["rank"] {
+    const unreadable = () => new ConvexError("Riot returned unreadable TFT rank data. Please try again later.");
+    if (!Array.isArray(input)) throw unreadable();
+    let rank: RankPoint["rank"] = null;
+    for (const entry of input) {
+        if (!entry || typeof entry.queueType !== "string" || !entry.queueType) throw unreadable();
+        if (entry.queueType !== "RANKED_TFT") continue;
+        const { tier, rank: division, leaguePoints: lp } = entry;
+        if (rank || typeof tier !== "string" || !RANK_TIER.test(tier) || typeof division !== "string" ||
+            !RANK_DIVISION.test(division) || !Number.isSafeInteger(lp) || lp < 0) throw unreadable();
+        rank = { tier, division, lp };
+    }
+    // Only a successful, well-formed list without the standard ranked queue confirms unranked.
+    return rank;
+}
+
+export function riotRankRetryDelay(error: unknown, now: number): number | undefined {
+    if (!(error instanceof RiotResponseError) || error.status !== 429) return undefined;
+    const header = error.retryAfter?.trim();
+    const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : header ? Date.parse(header) - now : 0;
+    return Math.max(MIN_RANK_RETRY_MS, Number.isSafeInteger(now + delay) ? delay : 0);
+}
+
+export function createRankHistoryRiot(apiKey: string, send: typeof fetch = fetch) {
+    const get = createRiotClient(apiKey, send, RANK_REQUEST_TIMEOUT_MS);
+    return {
+        async resolve(gameName: string, tagLine: string, platform: string): Promise<TrackedIdentity> {
+            const account = await resolveRiotAccount(get, riotMatchRegion(platform), gameName, tagLine);
+            if (typeof account.puuid !== "string" || typeof account.gameName !== "string" || !account.gameName.trim() ||
+                typeof account.tagLine !== "string" || !account.tagLine.trim()) {
+                throw new ConvexError("Riot returned an incomplete Riot ID. Please try again later.");
+            }
+            return { puuid: account.puuid, name: account.gameName, tag: account.tagLine, platform };
+        },
+        async rank(platform: string, puuid: string): Promise<RankPoint["rank"]> {
+            const entries = await getRiotTftLeagues(get, platform, encodeURIComponent(puuid), {
+                notFound: "Riot could not find that TFT player on this platform. Check the selected platform.",
+            });
+            return decodeTftRank(entries);
+        },
     };
 }
 
@@ -241,10 +333,7 @@ export async function loadPlayerAnalysis(
     { gameName, tagLine, platform = "vn2", start = 0, endTime }: AnalysisArgs,
     adapter: RiotAdapter,
 ): Promise<PlayerAnalysisResult> {
-    if (!Object.prototype.hasOwnProperty.call(matchRegions, platform)) {
-        throw new ConvexError("Choose a supported TFT platform.");
-    }
-    const matchRegion = matchRegions[platform];
+    const matchRegion = riotMatchRegion(platform);
     const name = gameName.trim();
     const tag = tagLine.trim();
     if (!name || !tag) throw new ConvexError("Enter both parts of the Riot ID.");
@@ -258,11 +347,7 @@ export async function loadPlayerAnalysis(
     if (!adapter.apiKey) throw new ConvexError("The Riot API key is not configured.");
 
     const get = createRiotClient(adapter.apiKey, adapter.fetch);
-    const accountRegion = matchRegion === "sea" ? "asia" : matchRegion;
-    const account = await get<RiotAccount>(accountRegion,
-        `/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(name)}/${encodeURIComponent(tag)}`,
-        { notFound: "No player found for that Riot ID." });
-    if (!account?.puuid) throw new ConvexError("Riot did not return a player for that Riot ID.");
+    const account = await resolveRiotAccount(get, matchRegion, name, tag);
     const puuid = encodeURIComponent(account.puuid);
     const nextOffset = start + PAGE_SIZE;
     const count = nextOffset < MAX_MATCHES ? PAGE_SIZE + 1 : PAGE_SIZE;
@@ -299,7 +384,7 @@ export async function loadPlayerAnalysis(
     const optional = { optional: true } as const;
     const metadata = start === 0 ? Promise.all([
         get<RiotSummoner>(platform, `/tft/summoner/v1/summoners/by-puuid/${puuid}`, optional),
-        get<Array<RiotLeagueEntry>>(platform, `/tft/league/v1/by-puuid/${puuid}`, optional),
+        getRiotTftLeagues(get, platform, puuid, optional),
     ]) : null;
     const catalogs = new Map<string, CatalogIndex>();
     if (setKeys.size) {

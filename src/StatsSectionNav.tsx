@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 
 const sections = [
     { id: "players", label: "Player Stats", to: "/stats" },
+    { id: "rank", label: "Rank & LP", to: "/stats/rank-history" },
     { id: "meta", label: "VN Meta", to: "/meta/vn" },
 ] as const;
 

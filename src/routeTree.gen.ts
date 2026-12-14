@@ -20,6 +20,7 @@ import { Route as RollOddsRouteImport } from './routes/roll-odds'
 import { Route as SsoCallbackRouteImport } from './routes/sso-callback'
 import { Route as StatsRouteImport } from './routes/stats'
 import { Route as MetaVnRouteImport } from './routes/meta.vn'
+import { Route as StatsRankHistoryRouteImport } from './routes/stats_.rank-history'
 import { Route as PlayerNameTagRouteImport } from './routes/player.$name.$tag'
 
 const IndexRoute = IndexRouteImport.update({
@@ -77,6 +78,11 @@ const MetaVnRoute = MetaVnRouteImport.update({
   path: '/meta/vn',
   getParentRoute: () => rootRouteImport,
 } as any)
+const StatsRankHistoryRoute = StatsRankHistoryRouteImport.update({
+  id: '/stats_/rank-history',
+  path: '/stats/rank-history',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayerNameTagRoute = PlayerNameTagRouteImport.update({
   id: '/player/$name/$tag',
   path: '/player/$name/$tag',
@@ -95,6 +101,7 @@ export interface FileRoutesByFullPath {
   '/sso-callback': typeof SsoCallbackRoute
   '/stats': typeof StatsRoute
   '/meta/vn': typeof MetaVnRoute
+  '/stats/rank-history': typeof StatsRankHistoryRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRoutesByTo {
@@ -109,6 +116,7 @@ export interface FileRoutesByTo {
   '/sso-callback': typeof SsoCallbackRoute
   '/stats': typeof StatsRoute
   '/meta/vn': typeof MetaVnRoute
+  '/stats/rank-history': typeof StatsRankHistoryRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRoutesById {
@@ -124,6 +132,7 @@ export interface FileRoutesById {
   '/sso-callback': typeof SsoCallbackRoute
   '/stats': typeof StatsRoute
   '/meta/vn': typeof MetaVnRoute
+  '/stats_/rank-history': typeof StatsRankHistoryRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
 }
 export interface FileRouteTypes {
@@ -140,6 +149,7 @@ export interface FileRouteTypes {
     | '/sso-callback'
     | '/stats'
     | '/meta/vn'
+    | '/stats/rank-history'
     | '/player/$name/$tag'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -154,6 +164,7 @@ export interface FileRouteTypes {
     | '/sso-callback'
     | '/stats'
     | '/meta/vn'
+    | '/stats/rank-history'
     | '/player/$name/$tag'
   id:
     | '__root__'
@@ -168,6 +179,7 @@ export interface FileRouteTypes {
     | '/sso-callback'
     | '/stats'
     | '/meta/vn'
+    | '/stats_/rank-history'
     | '/player/$name/$tag'
   fileRoutesById: FileRoutesById
 }
@@ -183,6 +195,7 @@ export interface RootRouteChildren {
   SsoCallbackRoute: typeof SsoCallbackRoute
   StatsRoute: typeof StatsRoute
   MetaVnRoute: typeof MetaVnRoute
+  StatsRankHistoryRoute: typeof StatsRankHistoryRoute
   PlayerNameTagRoute: typeof PlayerNameTagRoute
 }
 
@@ -265,6 +278,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MetaVnRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/stats_/rank-history': {
+      id: '/stats_/rank-history'
+      path: '/stats/rank-history'
+      fullPath: '/stats/rank-history'
+      preLoaderRoute: typeof StatsRankHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/player/$name/$tag': {
       id: '/player/$name/$tag'
       path: '/player/$name/$tag'
@@ -287,6 +307,7 @@ const rootRouteChildren: RootRouteChildren = {
   SsoCallbackRoute: SsoCallbackRoute,
   StatsRoute: StatsRoute,
   MetaVnRoute: MetaVnRoute,
+  StatsRankHistoryRoute: StatsRankHistoryRoute,
   PlayerNameTagRoute: PlayerNameTagRoute,
 }
 export const routeTree = rootRouteImport
