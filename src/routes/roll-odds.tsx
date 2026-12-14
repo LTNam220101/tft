@@ -18,8 +18,13 @@ export const Route = createFileRoute("/roll-odds")({
         meta: [{ title: TITLE }, { name: "description", content: DESCRIPTION }],
         links: [{ rel: "canonical", href: "https://tflext.gnoulman.com/roll-odds" }],
     }),
-    validateSearch: (search: Record<string, unknown>): { comp?: string } =>
-        typeof search.comp === "string" ? { comp: search.comp } : {},
+    validateSearch: (search: Record<string, unknown>): { comp?: string; gold?: number } => {
+        const { comp, gold } = search;
+        return {
+            comp: typeof comp === "string" ? comp : undefined,
+            gold: typeof gold === "number" && Number.isInteger(gold) && gold >= 0 && gold <= 500 ? gold : undefined,
+        };
+    },
     component: RollOddsPage,
 });
 
@@ -143,7 +148,7 @@ function PlanCard({ title, plan, targetCount, gold }: {
 
 function RollOddsPage() {
     const activeSet = useQuery(api.sets.getActive);
-    const { comp } = Route.useSearch();
+    const { comp, gold } = Route.useSearch();
     return (
         <main className="mx-auto max-w-4xl px-4 py-8 text-gray-100 sm:px-6">
             <header className="mb-5">
@@ -152,26 +157,27 @@ function RollOddsPage() {
                 <p className="mt-2 text-sm text-gray-400">{DESCRIPTION} Enter your shop and lobby state manually.</p>
             </header>
             {activeSet === undefined ? <p className="text-sm text-gray-400">Loading active set…</p>
-                : activeSet ? <SetCalculator key={`${activeSet.setKey}:${comp ?? ""}`} setKey={activeSet.setKey} comp={comp} />
+                : activeSet ? <SetCalculator key={JSON.stringify([activeSet.setKey, comp, gold])} setKey={activeSet.setKey} comp={comp} initialGold={gold} />
                 : <p className="text-sm text-gray-400">No active set configured.</p>}
             <nav aria-label="Team tools" className="mt-5 flex flex-wrap gap-x-5 gap-y-2 text-sm font-semibold text-amber-400">
                 <Link to="/builder" className="hover:text-amber-200">Team Builder</Link>
                 <Link to="/roll" className="hover:text-amber-200">Comp Roll Simulator</Link>
+                <Link to="/economy" className="hover:text-amber-200">Economy Planner</Link>
             </nav>
         </main>
     );
 }
 
-function SetCalculator({ setKey, comp }: { setKey: string; comp?: string }) {
+function SetCalculator({ setKey, comp, initialGold }: { setKey: string; comp?: string; initialGold?: number }) {
     const champions = useQuery(api.queries.listChampions, { setKey });
     const rules = getRollRules(setKey);
     const catalog = useMemo(() => champions && buildCatalog(champions, rules), [champions, rules]);
     if (!catalog) return <p className="text-sm text-gray-400">Loading champions…</p>;
     if (catalog.byKey.size === 0) return <p className="text-sm text-gray-400">No rollable champions are available in this set.</p>;
-    return <Calculator catalog={catalog} rules={rules} comp={comp} />;
+    return <Calculator catalog={catalog} rules={rules} comp={comp} initialGold={initialGold} />;
 }
 
-function Calculator({ catalog, rules, comp }: { catalog: Catalog; rules: RollRules; comp?: string }) {
+function Calculator({ catalog, rules, comp, initialGold = 50 }: { catalog: Catalog; rules: RollRules; comp?: string; initialGold?: number }) {
     const [targets, setTargets] = useState<Array<Target>>(() => decodeComp(comp)
         .filter(({ key }) => catalog.byKey.has(key))
         .slice(0, ROLL_ODDS_MAX_TARGETS)
@@ -179,7 +185,7 @@ function Calculator({ catalog, rules, comp }: { catalog: Catalog; rules: RollRul
     const [picker, setPicker] = useState("");
     const [level, setLevel] = useState(7);
     const [xp, setXp] = useState(0);
-    const [gold, setGold] = useState(50);
+    const [gold, setGold] = useState(initialGold);
     const [otherRemoved, setOtherRemoved] = useState<Pools>([0, 0, 0, 0, 0]);
     const [request, setRequest] = useState<OddsRequest | null>(null);
     const [response, setResponse] = useState<{ request: OddsRequest; result: RollOddsResult | null } | null>(null);
