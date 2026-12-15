@@ -6,11 +6,11 @@ import { api } from "../../convex/_generated/api";
 import { SMEECH_UNLOCK, getChampionSlotCost, getSetLabel } from "../../convex/gameRules";
 import { buildTraitTooltipRows } from "../traitTooltip";
 import type { CSSProperties } from "react";
-import type { EmblemPriority } from "../../convex/gameRules";
+import type { ChampionStar, EmblemPriority } from "../../convex/gameRules";
 import type { ScoreLine } from "../../convex/optimizerSetBonuses";
 import { getImageUrl } from "~/utils";
 import { Button, Notice, Page, PageHeader } from "~/ui/primitives";
-import { TeamInputs, UnlockBadge } from "~/ui/TeamInputs";
+import { TeamInputs, UnlockBadge, getIncludedStars } from "~/ui/TeamInputs";
 import type { SelectedEmblem } from "~/ui/TeamInputs";
 
 const TITLE = "TFT Team Optimizer — T-Flex-T"
@@ -169,6 +169,7 @@ function HomeComponent() {
 
     const [selectedEmblems, setSelectedEmblems] = useState<Map<string, SelectedEmblem>>(() => new Map());
     const [selectedChampIds, setSelectedChampIds] = useState<string[]>([]);
+    const [plannedStars, setPlannedStars] = useState<Record<string, ChampionStar>>({});
     const [blockedChampIds, setBlockedChampIds] = useState<string[]>([]);
     const [teamSize, setTeamSize] = useState(9);
     const [optMode, setOptMode] = useState<"wide" | "deep" | "bronze">("wide");
@@ -243,6 +244,7 @@ function HomeComponent() {
                 teamSize: findingSmeech ? SMEECH_UNLOCK.level : parsed.teamSize,
                 mode: parsedMode,
                 mustHaveChampIds: forcedIds,
+                championStars: getIncludedStars(allChampions, forcedIds, plannedStars),
                 blockedChampIds: [],
                 collabPresetKey: selectedCollab?.key,
                 unlockSmeech: findingSmeech,
@@ -381,6 +383,7 @@ function HomeComponent() {
                 teamSize: searchLevel,
                 mode: optMode,
                 mustHaveChampIds: selectedChampIds,
+                championStars: getIncludedStars(allChampions, selectedChampIds, plannedStars),
                 blockedChampIds: blockedChampIds,
                 collabPresetKey: selectedCollab?.key,
                 unlockSmeech: findingSmeech,
@@ -426,7 +429,11 @@ function HomeComponent() {
                             clear: () => { setBlockedChampIds([]); setResults(null); } }}
                         collabs={collabPresets} collabKey={collabPresetKey}
                         setCollab={key => { setCollabPresetKey(key); setResults(null); }}
-                        disableInclude={champ => findingSmeech && champ._id === smeechId} />
+                        disableInclude={champ => findingSmeech && champ._id === smeechId}
+                        starPlanning={isSet19 ? { stars: plannedStars, set: (key, star) => {
+                            setPlannedStars(previous => ({ ...previous, [key]: star }));
+                            setResults(null);
+                        } } : undefined} />
 
                     <section aria-labelledby="optimizer-strategy">
                             <div className="mb-2 flex items-center justify-between gap-2">
@@ -747,6 +754,7 @@ function HomeComponent() {
                                                         )}
                                                         <div className="absolute bottom-0 left-0 right-0 bg-black/60 backdrop-blur-sm text-[8px] sm:text-[10px] text-center font-bold py-0.5 uppercase truncate px-1 pointer-events-none">
                                                             {champ.name}
+                                                            {champ.star > 1 && <span className="ml-1 text-amber-300">{champ.star}★</span>}
                                                         </div>
                                                     </button>
                                                 </div>

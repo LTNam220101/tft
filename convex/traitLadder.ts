@@ -11,8 +11,9 @@ export const suggest = action({
     emblemKey: v.string(), championKeys: v.array(v.string()), startLevel: v.number(), targetLevel: v.number(),
     collabPresetKey: v.optional(v.string()),
     excludedChampionKeys: v.optional(v.array(v.string())),
+    championStars: v.optional(v.record(v.string(), v.union(v.literal(1), v.literal(2), v.literal(3)))),
   },
-  handler: async (ctx, { emblemKey, championKeys, excludedChampionKeys = [], startLevel, targetLevel, collabPresetKey }): Promise<Array<LadderPlan>> => {
+  handler: async (ctx, { emblemKey, championKeys, excludedChampionKeys = [], championStars = {}, startLevel, targetLevel, collabPresetKey }): Promise<Array<LadderPlan>> => {
     if (!Number.isInteger(startLevel) || !Number.isInteger(targetLevel) || startLevel < 4 ||
         targetLevel < 7 || startLevel > targetLevel || targetLevel > 10 || championKeys.length > targetLevel) {
       throw new ConvexError('Choose a starting level of 4 or higher and a target level from 7 to 10.')
@@ -22,7 +23,7 @@ export const suggest = action({
     const countedTraits = traits.flatMap(trait => {
       const minimum = trait.effects?.[0]?.min_units
       return trait.key && trait.name && !trait.unique && typeof minimum === 'number' && minimum > 0
-        ? [{ key: trait.key, name: trait.name, minimum }] : []
+        ? [{ key: trait.key, name: trait.name, minimum, breakpoints: trait.effects?.map(effect => effect.min_units) }] : []
     })
     const item = items.find(row => row.key === emblemKey)
     const emblemName = item?.name?.match(/^(.+) Emblem$/i)?.[1]
@@ -38,7 +39,7 @@ export const suggest = action({
       const { key, cost, unlock } = champion
       if (!key || excluded.has(key) || cost === undefined || (cost === 7 && !wanted.has(key)) || (champion.isLocked && !unlock)) return []
       const native = champion.traits ?? []
-      return [{ key, cost, unlock, traits: collab?.has(key) && !native.some(trait => trait.id === COLLAB_TRAIT_ID)
+      return [{ key, cost, unlock, star: championStars[key], traits: collab?.has(key) && !native.some(trait => trait.id === COLLAB_TRAIT_ID)
         ? [...native, { id: COLLAB_TRAIT_ID, amount: 1 }] : native }]
     })
     const plans = planTraitLadder(roster, countedTraits, emblem.key, wanted, startLevel, targetLevel)
