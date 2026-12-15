@@ -223,6 +223,16 @@ Update `CLAUDE.md` (done for the `sets` table and switching; still open: the Dat
 
 ## 7. Verification
 
+### Optimizer benchmark
+
+`npm run benchmark:set19` runs the deployed optimizer on the configured Convex dev cloud, without deploying, changing data, or calling Riot. Deploy optimizer edits to dev before measuring them. Use `npm run benchmark:set19 -- --golden-only` to omit the live reference sources, or add `--json` to compare reports.
+
+The fixed references are the two level-8 Pyke boards from optimizer feedback. The live run adds up to four eligible edited public CMS guides and four representative lineups from the latest unexpired VN Meta `7d/all` snapshot. Keep the sources separate when comparing scores. Riot lineups are matched by slot count as a proxy for level and do not replay their stars, equipment, or Collab selections; a miss is not a strength verdict.
+
+`exact` measures whether the search returned the exact board; `topK` measures its placement in the top 10. Each reference is also scored with all its units forced. `rank if inserted` estimates where a missed board would land among the results (an interval on ties). A missed board that would be top 10 even at the end of the tie is a search-coverage signal. Missing CMS/snapshot data and heuristic misses do not fail the benchmark; invalid forced references and failed rule probes do.
+
+Set 19 optimizer points are strategy scores, not predicted strength. Wide favors activating more non-unique traits; Deep gives larger bonuses for reaching subsequent breakpoints. The highest-scoring results come first; lower slots also surface different roster cores rather than only one-unit variants. Emblems must fit real holders before advancing a breakpoint. The breakdown separates trait credit, estimated role balance, champion tier, selected stars, and level-based shop-access penalties.
+
 - Seed: run against a dev Convex deployment, compare counts above, spot-check Akali x2, an emblem, a unique-trait champion, an augment with `\r\n`.
 - Images: load `/roll` and `/builder`, confirm no 404 in the network tab for champion, trait, item, augment icons.
 - Text: render a trait tooltip and an augment with `<rules>`; confirm no tag or rules text leaks.
