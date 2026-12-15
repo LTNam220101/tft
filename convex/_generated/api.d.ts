@@ -32,6 +32,8 @@ import type * as riot from "../riot.js";
 import type * as riotPlayer from "../riotPlayer.js";
 import type * as set19BuildSamples from "../set19BuildSamples.js";
 import type * as sets from "../sets.js";
+import type * as traitLadder from "../traitLadder.js";
+import type * as traitLadderSolver from "../traitLadderSolver.js";
 import type * as typesafe from "../typesafe.js";
 import type * as typesafeCritique from "../typesafeCritique.js";
 import type * as typesafeItems from "../typesafeItems.js";
@@ -73,6 +75,8 @@ declare const fullApi: ApiFromModules<{
   riotPlayer: typeof riotPlayer;
   set19BuildSamples: typeof set19BuildSamples;
   sets: typeof sets;
+  traitLadder: typeof traitLadder;
+  traitLadderSolver: typeof traitLadderSolver;
   typesafe: typeof typesafe;
   typesafeCritique: typeof typesafeCritique;
   typesafeItems: typeof typesafeItems;

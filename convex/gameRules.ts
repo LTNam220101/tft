@@ -2,6 +2,8 @@ type BoardChampion = { key?: string; name?: string }
 type BoardTrait = { id: string; name?: string; amount?: number }
 
 const KDA = 'DA_KDA19'
+export type EmblemPriority = 1 | 2 | 3
+
 export const COLLAB_TRAIT_ID = 'DA_Collab19'
 export const SMEECH_UNLOCK = { championKey: 'DA_Smeech19', level: 9, activeTraits: 9 } as const
 

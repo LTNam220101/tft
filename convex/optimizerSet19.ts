@@ -1,4 +1,5 @@
 import { getEmblemTraitAmount } from './gameRules.ts'
+import type { EmblemPriority } from './gameRules.ts'
 import type { ScoreLine } from './optimizerSetBonuses.ts'
 
 type TraitCounts = Readonly<Record<string, number>>
@@ -13,6 +14,7 @@ export function fitSet19Emblems(
   emblems: ReadonlyArray<[string, number]>,
   champions: ReadonlyArray<Champion>,
   stars: TraitCounts,
+  priorities?: ReadonlyMap<string, EmblemPriority>,
 ) {
   const team = champions.slice().sort((a, b) => (a.key ?? '').localeCompare(b.key ?? ''))
   const counts = { ...nativeCounts }
@@ -21,7 +23,8 @@ export function fitSet19Emblems(
   const groups = emblems.map(([trait, copies]) => ({
     trait, copies,
     eligible: team.flatMap((champ, i) => champ.traits?.some(t => t.id === trait) ? [] : [i]),
-  })).sort((a, b) => a.eligible.length - b.eligible.length || a.trait.localeCompare(b.trait))
+  })).sort((a, b) => (priorities?.get(b.trait) ?? 1) - (priorities?.get(a.trait) ?? 1) ||
+    a.eligible.length - b.eligible.length || a.trait.localeCompare(b.trait))
 
   for (const group of groups) {
     if (group.trait === 'DA_KDA19') group.eligible.sort((a, b) => (stars[team[b].key ?? ''] ?? 1) - (stars[team[a].key ?? ''] ?? 1))

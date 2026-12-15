@@ -5,7 +5,7 @@ import { api } from "../../convex/_generated/api";
 import type { MetaCohort, MetaSnapshot, MetaWindow } from "../../convex/vnMetaModel";
 import { CmsGoogleAuth } from "~/cmsGoogleAuth";
 import { setLabel } from "~/playerStats";
-import { StatsSectionNav } from "~/StatsSectionNav";
+import { Page, PageHeader } from "~/ui/primitives";
 import { VnMetaRankings } from "~/vnMetaRankings";
 
 export const Route = createFileRoute("/meta/vn")({
@@ -29,7 +29,7 @@ const COHORTS = [
 ] as const satisfies ReadonlyArray<{ value: MetaCohort; label: string }>;
 const DATE = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" });
 const COUNT = new Intl.NumberFormat("en");
-const PANEL = "rounded-xl border border-white/10 bg-[#16161f] p-4 sm:p-5";
+const PANEL = "tf-panel";
 const SELECT = "mt-1 block w-full min-w-0 rounded-md border border-white/15 bg-[#101018] px-2 py-1.5 text-base text-gray-100 focus-visible:outline-2 focus-visible:outline-amber-400 sm:text-sm";
 
 function Loading({ children }: { children: string }) {
@@ -45,13 +45,9 @@ function Notice({ title, detail }: { title: string; detail: string }) {
 
 function VnMetaPage() {
     return (
-        <main className="mx-auto max-w-6xl space-y-4 px-3 py-5 text-gray-100 sm:px-5 sm:py-7">
-            <StatsSectionNav active="meta" />
-            <header className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                <h1 className="text-2xl font-black tracking-tight sm:text-3xl">Vietnam TFT Meta</h1>
-                <p className="text-xs font-semibold text-amber-300">VN2 · Ranked Standard</p>
-                <p className="basis-full text-sm text-gray-400">Final boards from sampled Vietnamese ranked lobbies in the current set.</p>
-            </header>
+        <Page className="space-y-4">
+            <PageHeader eyebrow="Analyze · VN2 Ranked Standard" title="Vietnam TFT Meta"
+                description="Final boards from sampled Vietnamese ranked lobbies in the current set." />
             <ClientOnly fallback={<Loading>Checking dashboard availability…</Loading>}>
                 <VnMetaAccess />
             </ClientOnly>
@@ -60,7 +56,7 @@ function VnMetaPage() {
                 <p>Each rolling window uses match time for the current set and ends at the last update shown. Match data doesn’t reliably identify the patch, so a window can span balance changes. Times are shown in Vietnam time (UTC+7).</p>
                 <p>Sources: <a href="https://developer.riotgames.com/docs/tft" className="underline hover:text-gray-200">Riot Games</a> for ranked matches; <a href="https://www.communitydragon.org/" className="underline hover:text-gray-200">CommunityDragon</a> for set names and icons.</p>
             </footer>
-        </main>
+        </Page>
     );
 }
 

@@ -15,11 +15,14 @@ import {
   highCostUnitPenalty,
   recordScore,
   scoreCoreTraitContribution,
+  scoreEmblemPriorities,
+  set19HighCostUnitPenalty,
   setSpecificTeamScoreDelta,
 } from './optimizerSetBonuses'
 import { fitSet19Emblems, keepDiverseBoards, scoreSet19Traits } from './optimizerSet19'
 import { createOptimizerMetaPrior } from './optimizerMeta'
 import type { OptimizerMetaPrior } from './optimizerMeta'
+import type { EmblemPriority } from './gameRules'
 import type { MetaSnapshot } from './vnMetaModel'
 import type { VnMetaSnapshotResult } from './vnMeta'
 import type { ActionCtx } from './_generated/server'
@@ -50,6 +53,7 @@ export const suggestTeams = action({
   args: {
     traitLadder: v.optional(v.boolean()),
     emblemIds: v.array(v.string()), // IDs or Keys of emblems
+    emblemPriorities: v.optional(v.record(v.string(), v.union(v.literal(1), v.literal(2), v.literal(3)))),
     teamSize: v.number(),
     mode: v.optional(
       v.union(v.literal('wide'), v.literal('deep'), v.literal('bronze')),
@@ -65,6 +69,7 @@ export const suggestTeams = action({
     ctx,
     {
       emblemIds,
+      emblemPriorities,
       teamSize,
       mode: requestedMode = 'deep',
       mustHaveChampIds = [],
@@ -125,20 +130,17 @@ export const suggestTeams = action({
       : null
     const meta: OptimizerMetaPrior | null = metaSnapshot && createOptimizerMetaPrior(metaSnapshot, setKey, targetSlots, roster, traits, Date.now())
 
-    // Map each emblem ID to its corresponding trait key
-    const emblemTraitKeys = emblemIds
-      .map((id) => {
-        const item = items.find((i: any) => i.key === id)
-        if (!item) return null
-        const traitName = item.name?.replace(' Emblem', '')
-        const foundTrait = traits.find((t) => t.name === traitName)
-        return foundTrait?.key
-      })
-      .filter(Boolean) as string[]
-
+    // Copies and priority are separate: multiple copies never stack the priority bonus.
     const emblemCounts: Record<string, number> = {}
-    for (const tk of emblemTraitKeys) {
-      emblemCounts[tk] = (emblemCounts[tk] || 0) + 1
+    const traitPriorities = new Map<string, EmblemPriority>()
+    for (const id of emblemIds) {
+      const traitName = items.find(item => item.key === id)?.name?.replace(/ Emblem$/i, '')
+      if (!traitName) continue
+      const trait = traits.find(t => t.name === traitName)?.key
+      if (!trait) continue
+      emblemCounts[trait] = (emblemCounts[trait] ?? 0) + 1
+      const priority = emblemPriorities?.[id]
+      if (priority && priority > (traitPriorities.get(trait) ?? 1)) traitPriorities.set(trait, priority)
     }
 
     type SearchState = {
@@ -169,7 +171,7 @@ export const suggestTeams = action({
     const compareStates = (a: SearchState, b: SearchState) => b.score - a.score || a.key.localeCompare(b.key)
     const scoreTeam = (nativeCounts: Record<string, number>, slots: number, team: SearchState['champions'], keys: ReadonlySet<string>, breakdown?: ScoreBreakdown) =>
       calculateTeamScoreFromCounts(nativeCounts, slots, emblemCounts, traitMap, mode, team,
-        setKey, targetSlots, championStars, findingSmeech, emblems, meta, keys, breakdown)
+        setKey, targetSlots, championStars, findingSmeech, emblems, traitPriorities, meta, keys, breakdown)
 
     const beamWidth = findingSmeech ? 140 : 60
     const maxSteps = Math.max(0, targetSlots - initialSlots)
@@ -302,6 +304,7 @@ export const suggestTeams = action({
         state.mfBranch,
         championStars,
         emblems,
+        traitPriorities,
       )
       if (findingSmeech && activeTraits.filter((t) => !t.unique && t.tier > 0).length < SMEECH_UNLOCK.activeTraits) {
         return []
@@ -559,12 +562,13 @@ function calculateTeamScoreFromCounts(
   championStars: Record<string, number>,
   findingSmeech: boolean,
   emblems: ReadonlyArray<[string, number]>,
+  priorities: ReadonlyMap<string, EmblemPriority>,
   meta: OptimizerMetaPrior | null,
   keys: ReadonlySet<string>,
   breakdown?: ScoreBreakdown,
 ): { score: number; balance: CompositionBalance; metaPoints: number } {
   const isSet19 = setKey === 'TFTSet19'
-  const placement = isSet19 && emblems.length ? fitSet19Emblems(nativeCounts, emblems, team, championStars) : undefined
+  const placement = isSet19 && emblems.length ? fitSet19Emblems(nativeCounts, emblems, team, championStars, priorities) : undefined
   const rawTraitCounts = placement?.counts ?? (emblems.length && !isSet19
     ? countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
     : nativeCounts)
@@ -573,6 +577,9 @@ function calculateTeamScoreFromCounts(
     ? scoreSet19Traits(rawTraitCounts, traitMap, mode === 'deep' ? 'deep' : 'wide', emblems, placement?.fitted,
         targetTeamSize - teamSize, breakdown?.traits)
     : scoreCoreTraitContribution(rawTraitCounts, traitMap, mode, emblemCounts, breakdown?.traits)
+  if (priorities.size) {
+    totalScore += scoreEmblemPriorities(priorities, rawTraitCounts, nativeCounts, traitMap, targetTeamSize - teamSize, breakdown?.traits)
+  }
 
   const setDelta = setSpecificTeamScoreDelta(
     setKey,
@@ -591,8 +598,7 @@ function calculateTeamScoreFromCounts(
     const cost = c.cost ?? 0
     rosterCost += isSet19 ? Math.min(4, Math.max(1, cost - 1)) : cost
     if (isSet19) starBonus += 3 * ((championStars[c.key ?? ''] ?? 1) - 1)
-    const penalty = highCostUnitPenalty(c, targetTeamSize)
-    tierPenalty += isSet19 ? Math.ceil(penalty / 4) : penalty
+    tierPenalty += isSet19 ? set19HighCostUnitPenalty(c, targetTeamSize) : highCostUnitPenalty(c, targetTeamSize)
   }
   totalScore += rosterCost + starBonus + tierPenalty
   if (breakdown) {
@@ -735,9 +741,10 @@ function getActiveTraitsFromCounts(
   mfOptionalTrait?: string | null,
   championStars?: Record<string, number>,
   emblems?: ReadonlyArray<[string, number]>,
+  priorities?: ReadonlyMap<string, EmblemPriority>,
 ) {
   let displayCounts = setKey === 'TFTSet19' && emblems && team
-    ? emblems.length ? fitSet19Emblems(nativeCounts, emblems, team, championStars ?? {}).counts : nativeCounts
+    ? emblems.length ? fitSet19Emblems(nativeCounts, emblems, team, championStars ?? {}, priorities).counts : nativeCounts
     : countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
 
   if (

@@ -768,7 +768,7 @@ function RollArena({ setKey }: { setKey: string }) {
     const loading = champions === undefined;
 
     return (
-        <div className="relative h-[calc(100dvh-57px)] min-h-[560px] overflow-hidden bg-[#0b1626] select-none">
+        <div className="tf-game-stage relative overflow-hidden bg-[#0b1626] select-none">
             <style>{`
                 @keyframes roll-shimmer { 0% { background-position: -150% 0 } 100% { background-position: 250% 0 } }
                 .roll-card-owned::after { content: ""; position: absolute; inset: 0; pointer-events: none;

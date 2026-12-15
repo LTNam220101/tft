@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Page, PageHeader } from '~/ui/primitives'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
@@ -53,16 +54,13 @@ function GuidesPage() {
     const { item } = Route.useSearch()
     const activeSet = useQuery(api.sets.getActive)
     return (
-        <main className="mx-auto max-w-6xl px-4 py-8 text-gray-100 sm:py-10">
-            <header className="mb-5">
-                {activeSet && <p className="text-xs font-bold uppercase tracking-widest text-amber-400">{getSetLabel(activeSet.setKey)}</p>}
-                <h1 className="mt-1 text-3xl font-black tracking-tight sm:text-4xl">Guide Library</h1>
-                <p className="mt-2 text-sm text-gray-300">Browse comps and builds, or find who uses an item. Generated templates are starting points, not live performance rankings.</p>
-            </header>
+        <Page>
+            <PageHeader eyebrow={activeSet ? `Plan · ${getSetLabel(activeSet.setKey)}` : "Plan"} title="Guide Library"
+                description="Browse comps and builds, or find who uses an item. Generated templates are not live rankings." />
             {activeSet === undefined ? <p role="status" className="text-sm text-gray-300">Loading guides…</p> :
                 activeSet === null ? <p className="text-sm text-gray-300">No active set is configured.</p> :
                     <GuideLibrary key={`${activeSet.setKey}:${item ?? ''}`} setKey={activeSet.setKey} initialItem={item} />}
-        </main>
+        </Page>
     )
 }
 
@@ -97,11 +95,11 @@ function GuideLibrary({ setKey, initialItem }: { setKey: string; initialItem?: s
 
     return (
         <>
-            <div role="tablist" aria-label="Guide library views" onKeyDown={handleTabs} className="mb-4 flex w-fit flex-wrap gap-1 rounded-lg bg-[#16161f] p-1">
+            <div role="tablist" aria-label="Guide library views" onKeyDown={handleTabs} className="tf-segment mb-4 max-w-md">
                 {VIEWS.map(tab => <button key={tab.id} type="button" role="tab" id={`guide-tab-${tab.id}`}
                     aria-selected={view === tab.id} aria-controls={`guide-panel-${tab.id}`} tabIndex={view === tab.id ? 0 : -1}
                     onClick={() => setView(tab.id)}
-                    className="rounded-md px-3 py-2 text-sm font-semibold text-gray-300 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-300 aria-selected:bg-amber-400 aria-selected:text-gray-950 aria-selected:focus-visible:outline-white">
+                    className="tf-segment-item">
                     {tab.label}
                 </button>)}
             </div>
@@ -201,7 +199,7 @@ function GuideCard({ guide, champions, items, traits, sourcedBuilds, selectedIte
     const subject = comp ? undefined : champions.get(guide.key)
     const rollComp = comp ? encodeComp(guide.keys.map(key => ({ key, star: 2 }))) : undefined
     return (
-        <li className="flex min-w-0 flex-col gap-2 rounded-xl border border-white/10 bg-[#16161f] p-3">
+        <li className="tf-panel flex flex-col gap-2 p-3">
             <div className="flex min-w-0 items-center gap-2.5">
                 {!comp && <AssetIcon path={subject?.iconPath} large />}
                 <div className="min-w-0 flex-1">

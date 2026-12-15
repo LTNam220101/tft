@@ -3,6 +3,8 @@
  * Add a branch in `setSpecificTeamScoreDelta` when a new TFT set needs custom rules.
  */
 
+import type { EmblemPriority } from './gameRules'
+
 export type ScoreLine = { label: string; points: number };
 
 /**
@@ -14,17 +16,58 @@ export function recordScore(lines: Array<ScoreLine> | undefined, label: string, 
     return points;
 }
 
-/** Penalize expensive shop units on early boards, not champions obtainable by an eligible unlock quest. */
-export function highCostUnitPenalty(champion: {
+/** Soft weight on reached breakpoints, only when the selected emblem actually adds to the trait. */
+export function scoreEmblemPriorities(
+    priorities: ReadonlyMap<string, EmblemPriority>,
+    counts: Readonly<Record<string, number>>,
+    nativeCounts: Readonly<Record<string, number>>,
+    traits: ReadonlyMap<string, { name?: string; effects?: ReadonlyArray<{ min_units: number }> }>,
+    remainingSlots: number,
+    lines?: Array<ScoreLine>,
+): number {
+    let score = 0
+    for (const [trait, priority] of priorities) {
+        const count = counts[trait] ?? 0
+        if (priority === 1 || count <= (nativeCounts[trait] ?? 0)) continue
+        const def = traits.get(trait)
+        if (!def?.effects?.length) continue
+        let tier = 0
+        for (const effect of def.effects) {
+            if (count < effect.min_units) break
+            tier++
+        }
+        const milestone = tier ? def.effects[tier - 1].min_units : 0
+        const earned = tier ? 5 + 3 * (tier - 1) : 0
+        let progress = 0
+        if (remainingSlots > 0 && tier < def.effects.length && count > milestone) {
+            const next = def.effects[tier].min_units
+            if (next - count <= remainingSlots * (trait === 'DA_KDA19' ? 3 : 1)) {
+                progress = (tier ? 3 : 5) * (count - milestone) / (next - milestone)
+            }
+        }
+        const points = (priority - 1) * (earned + progress)
+        score += recordScore(lines, `${def.name ?? trait} emblem priority (${priority === 3 ? 'Focus' : 'High'})`, points)
+    }
+    return score
+}
+
+type ShopChampion = {
     cost?: number;
     unlock?: { level?: number; conditions: ReadonlyArray<string> };
-}, teamLevel: number): number {
+};
+
+/** Penalize expensive shop units on early boards, not champions obtainable by an eligible unlock quest. */
+export function highCostUnitPenalty(champion: ShopChampion, teamLevel: number): number {
     const { cost = 0, unlock } = champion;
     const penalty = teamLevel === 7 ? (cost >= 5 ? -50 : cost === 4 ? -16 : 0)
         : teamLevel === 8 && cost >= 5 ? -25 : 0;
     if (penalty && (cost === 4 || cost === 5) &&
         unlock?.conditions.length && (unlock.level ?? 0) <= teamLevel) return 0;
     return penalty;
+}
+
+export function set19HighCostUnitPenalty(champion: ShopChampion, teamLevel: number): number {
+    return Math.ceil(highCostUnitPenalty(champion, teamLevel) / 4);
 }
 
 /** Generic trait synergy score (same rules as `calculateTeamScoreFromCounts` main loop). */

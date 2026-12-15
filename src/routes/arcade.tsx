@@ -466,7 +466,7 @@ function ArcadePage() {
     );
 
     return (
-        <div className="relative h-[calc(100dvh-57px)] min-h-[560px] overflow-hidden bg-[#0b1626] select-none">
+        <div className="tf-game-stage relative overflow-hidden bg-[#0b1626] select-none">
             {/* WebGL Stage Container: Three.js 3D Arena + PixiJS v8 2D Hardware Overlay */}
             <div
                 ref={stageHostRef}
