@@ -11,6 +11,8 @@ import { Button, Notice, Page, PageHeader, Panel } from '~/ui/primitives'
 import { TeamInputs, getIncludedStars } from '~/ui/TeamInputs'
 import type { SelectedEmblem } from '~/ui/TeamInputs'
 import { getImageUrl } from '~/utils'
+import { getTraitLadderRewardProgress } from '~/traitLadderRewards'
+import type { TraitLadderRewardStep } from '~/traitLadderRewards'
 
 export const Route = createFileRoute('/trait-ladder')({
   head: () => ({ meta: [{ title: 'Trait Ladder — T-Flex-T' }, { name: 'description', content: 'Plan TFT Set 19 Trait Ladder boards and unit swaps at each level.' }] }),
@@ -62,7 +64,11 @@ function Planner() {
   const championStars = getIncludedStars(selectable, settings.champions, settings.stars)
   const selectedEmblems = new Map<string, SelectedEmblem>()
   if (settings.emblem) selectedEmblems.set(settings.emblem, { copies: 1, priority: 1 })
-  const activePlan = open === null ? null : results?.[open]
+  const plannedBoards = useMemo(() => results?.map(({ stages }) => ({
+    stages,
+    rewards: getTraitLadderRewardProgress(stages.map(stage => stage.activeTraits.length)),
+  })), [results])
+  const activePlan = open === null ? null : plannedBoards?.[open]
   const selectedEmblem = emblems?.find(emblem => emblem.key === settings.emblem)
 
   function update(patch: Partial<Settings>) {
@@ -139,12 +145,16 @@ function Planner() {
         : error ? <Notice title="No plan available" tone="error">{error}</Notice>
         : !results ? <Notice title="Choose your inputs">Select the emblem from the augment, then generate and choose a board to open its level guide.</Notice>
         : <div className="grid gap-2 sm:grid-cols-2">
-            {results.map(({ stages }, index) => {
+            {plannedBoards?.map(({ stages, rewards }, index) => {
               const last = stages[stages.length - 1]
+              const bestReward = rewards[rewards.length - 1].highestMilestone
               return <button key={last.units.join(',')} type="button" aria-pressed={open === index} aria-controls="ladder-guide"
                 onClick={() => setOpen(index)} className="tf-panel text-left hover:border-[var(--tf-accent)] aria-pressed:border-[var(--tf-accent)]">
                 <span className="flex flex-wrap justify-between gap-2 text-sm font-bold"><span>Board {index + 1} · Lv. {last.level}</span><span className="text-[var(--tf-accent)]">{last.activeTraits.length} traits</span></span>
                 <UnitList keys={last.units} catalog={catalog} stars={championStars} />
+                <span className="mb-1 block text-xs font-semibold text-[var(--tf-accent)]">
+                  {bestReward === null ? 'No reward milestone reached' : `Highest reward milestone: ${bestReward} traits`}
+                </span>
                 <span className="text-xs text-[var(--tf-muted)]">{open === index ? 'Guide shown below' : 'View level guide →'}</span>
               </button>
             })}
@@ -152,10 +162,14 @@ function Planner() {
       {activePlan && <section id="ladder-guide" aria-labelledby="ladder-guide-title" className="space-y-3">
         <div>
           <h2 id="ladder-guide-title" tabIndex={-1} ref={guideHeading} className="scroll-mt-[var(--tf-sticky-top)] text-lg font-bold">Board {(open ?? 0) + 1} · Level guide</h2>
-          <p className="text-xs text-[var(--tf-muted)]">Favors active non-unique traits without relying on expensive early rolls. Ordinary 4-costs start at level 7; quest units follow their unlock requirements. Native K/DA units default to 2★ whenever fielded. Field the board in player combat to progress the augment.</p>
+          <p className="text-xs text-[var(--tf-muted)]">Favors active non-unique traits without relying on expensive early rolls. Ordinary 4-costs start at level 7; quest units follow their unlock requirements. Native K/DA units default to 2★ whenever fielded.</p>
+          <p className="mt-1 text-xs text-[var(--tf-muted)]">
+            No separate rewards at 10, 11, or 12 traits. Reward milestones are claimed in order through player combat; this guide shows which ones the board can reach.
+          </p>
         </div>
         <ol className="space-y-2">
-          {activePlan.stages.map((stage, index) => <LevelStep key={stage.level} stage={stage} opening={index === 0} catalog={catalog} stars={championStars} emblemName={selectedEmblem?.name ?? 'Emblem'} />)}
+          {activePlan.stages.map((stage, index) => <LevelStep key={stage.level} stage={stage} opening={index === 0}
+            reward={activePlan.rewards[index]} catalog={catalog} stars={championStars} emblemName={selectedEmblem?.name ?? 'Emblem'} />)}
         </ol>
       </section>}
     </section>
@@ -180,9 +194,18 @@ function UnitList({ keys, catalog, stars }: { keys: ReadonlyArray<string>; catal
   </span>
 }
 
-function LevelStep({ stage, opening, catalog, emblemName, stars }: { stage: LadderStage; opening: boolean; catalog: Catalog; emblemName: string; stars: Stars }) {
+function LevelStep({ stage, opening, reward, catalog, emblemName, stars }: {
+  stage: LadderStage; opening: boolean; reward: TraitLadderRewardStep; catalog: Catalog; emblemName: string; stars: Stars
+}) {
+  const next = reward.nextMilestone
   return <li className="tf-panel space-y-1.5">
     <div className="flex flex-wrap justify-between gap-2"><h3 className="font-bold">Level {stage.level}</h3><strong className="text-sm text-[var(--tf-accent)]">{stage.activeTraits.length} active traits</strong></div>
+    <div className="flex flex-wrap gap-x-3 gap-y-1 border-b border-[var(--tf-border)] pb-2 text-xs">
+      <span className={reward.newMilestones.length ? 'font-semibold text-emerald-300' : 'text-[var(--tf-muted)]'}>
+        {reward.newMilestones.length ? `New reward ${reward.newMilestones.length === 1 ? 'milestone' : 'milestones'}: ${reward.newMilestones.join(', ')} traits` : 'No new reward milestone'}
+      </span>
+      {next !== null && <span className="text-[var(--tf-muted)]">Next reward: {stage.activeTraits.length}/{next} traits</span>}
+    </div>
     {!opening && stage.removed.length > 0 && <div><span className="text-xs font-bold text-[var(--tf-danger)]">Remove</span><UnitList keys={stage.removed} catalog={catalog} stars={stars} /></div>}
     {stage.added.length > 0 && <div><span className="text-xs font-bold text-emerald-300">{opening ? 'Field' : 'Add'}</span><UnitList keys={stage.added} catalog={catalog} stars={stars} /></div>}
     {!opening && stage.removed.length === 0 && stage.added.length === 0 && <p className="text-sm">Keep your previous board.</p>}
