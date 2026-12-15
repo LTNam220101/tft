@@ -1,5 +1,5 @@
 import { v } from 'convex/values'
-import { internal } from './_generated/api'
+import { api, internal } from './_generated/api'
 import { action } from './_generated/server'
 import { loadActiveSetData } from './activeSet'
 import {
@@ -18,6 +18,10 @@ import {
   setSpecificTeamScoreDelta,
 } from './optimizerSetBonuses'
 import { fitSet19Emblems, keepDiverseBoards, scoreSet19Traits } from './optimizerSet19'
+import { createOptimizerMetaPrior } from './optimizerMeta'
+import type { OptimizerMetaPrior } from './optimizerMeta'
+import type { MetaSnapshot } from './vnMetaModel'
+import type { VnMetaSnapshotResult } from './vnMeta'
 import type { ActionCtx } from './_generated/server'
 import type { CompositionBalance } from './optimizerRoles'
 import type { ScoreLine } from './optimizerSetBonuses'
@@ -25,6 +29,12 @@ import type { ScoreLine } from './optimizerSetBonuses'
 async function getCollabKeys(ctx: ActionCtx, setKey: string, key: string): Promise<Set<string>> {
   const members: Array<string> = await ctx.runQuery(internal.content.collabMembers, { setKey, key })
   return new Set(members)
+}
+
+async function getOptimizerMetaSnapshot(ctx: ActionCtx): Promise<MetaSnapshot | null> {
+  // Use the same serving-mode and CMS gate as the dashboard. Never derive public scores from private data.
+  const result: VnMetaSnapshotResult = await ctx.runQuery(api.vnMeta.get, { window: '24h', cohort: 'all' })
+  return result?.access === 'ok' ? result.snapshot : null
 }
 
 /** Minimum distinct active region traits for `suggestWorldRunes` (tune per set if the mode rules change). */
@@ -49,6 +59,7 @@ export const suggestTeams = action({
     championStars: v.optional(v.record(v.string(), v.union(v.literal(1), v.literal(2), v.literal(3)))),
     collabPresetKey: v.optional(v.string()),
     unlockSmeech: v.optional(v.boolean()),
+    metaScoring: v.optional(v.boolean()),
   },
   handler: async (
     ctx,
@@ -61,6 +72,7 @@ export const suggestTeams = action({
       championStars = {},
       collabPresetKey,
       unlockSmeech = false,
+      metaScoring = true,
     },
   ) => {
     const {
@@ -108,6 +120,11 @@ export const suggestTeams = action({
       (c.isLocked !== true || (isSet19 && (c.unlock?.level ?? 0) <= targetSlots)),
     )
 
+    const metaSnapshot = metaScoring && isSet19 && !findingSmeech && targetSlots >= 7
+      ? await getOptimizerMetaSnapshot(ctx)
+      : null
+    const meta: OptimizerMetaPrior | null = metaSnapshot && createOptimizerMetaPrior(metaSnapshot, setKey, targetSlots, roster, traits, Date.now())
+
     // Map each emblem ID to its corresponding trait key
     const emblemTraitKeys = emblemIds
       .map((id) => {
@@ -150,9 +167,9 @@ export const suggestTeams = action({
 
     const emblems = Object.entries(emblemCounts)
     const compareStates = (a: SearchState, b: SearchState) => b.score - a.score || a.key.localeCompare(b.key)
-    const scoreTeam = (nativeCounts: Record<string, number>, slots: number, team: SearchState['champions'], breakdown?: ScoreBreakdown) =>
+    const scoreTeam = (nativeCounts: Record<string, number>, slots: number, team: SearchState['champions'], keys: ReadonlySet<string>, breakdown?: ScoreBreakdown) =>
       calculateTeamScoreFromCounts(nativeCounts, slots, emblemCounts, traitMap, mode, team,
-        setKey, targetSlots, championStars, findingSmeech, emblems, breakdown)
+        setKey, targetSlots, championStars, findingSmeech, emblems, meta, keys, breakdown)
 
     const beamWidth = findingSmeech ? 140 : 60
     const maxSteps = Math.max(0, targetSlots - initialSlots)
@@ -201,12 +218,13 @@ export const suggestTeams = action({
             newNativeCounts[trait.id] = (newNativeCounts[trait.id] ?? 0) + amount
           }
           const newTeam = [...state.champions, candidate]
-          const { score } = scoreTeam(newNativeCounts, newSlots, newTeam)
+          const usedKeys = new Set(newTeamKeys)
+          const { score } = scoreTeam(newNativeCounts, newSlots, newTeam, usedKeys)
 
           nextCandidates.push({
             champions: newTeam,
             score,
-            usedKeys: new Set(newTeamKeys),
+            usedKeys,
             nativeCounts: newNativeCounts,
             key: dedupeKey,
             mfBranch,
@@ -226,9 +244,25 @@ export const suggestTeams = action({
     }
 
     const fullStates = beam.filter(state => state.slots === targetSlots)
-    if (isSet19 && !findingSmeech && fullStates.length) {
+    if (isSet19 && !findingSmeech) {
       const forced = new Set(lockedInChamps.map(champ => champ.key))
       const seen = new Set(fullStates.map(state => state.key))
+      if (meta) {
+        const eligible = new Map([...lockedInChamps, ...champions].map(champ => [champ.key, champ]))
+        for (const keys of meta.seedLineups) {
+          const key = `${keys.slice().sort().join(',')}|`
+          if (seen.has(key) || lockedInChamps.some(champ => !keys.includes(champ.key!))) continue
+          const team = keys.flatMap(id => eligible.get(id) ?? [])
+          if (team.length !== keys.length) continue
+          const usedKeys = new Set(keys)
+          const nativeCounts = getNativeCounts(team, championStars)
+          const { score, metaPoints } = scoreTeam(nativeCounts, targetSlots, team, usedKeys)
+          if (metaPoints <= 0) continue
+          seen.add(key)
+          fullStates.push({ champions: team, nativeCounts, score, usedKeys, key, slots: targetSlots, mfBranch: null })
+        }
+        fullStates.sort(compareStates)
+      }
       const seeds = keepDiverseBoards(fullStates, 8, 2, 2)
       for (const state of seeds) {
         for (const [index, previous] of state.champions.entries()) {
@@ -244,8 +278,9 @@ export const suggestTeams = action({
             const team = state.champions.slice()
             team[index] = candidate
             const nativeCounts = getNativeCounts(team, championStars)
-            const { score } = scoreTeam(nativeCounts, targetSlots, team)
-            fullStates.push({ champions: team, nativeCounts, score, usedKeys: new Set(keys), key, slots: targetSlots, mfBranch: null })
+            const usedKeys = new Set(keys)
+            const { score } = scoreTeam(nativeCounts, targetSlots, team, usedKeys)
+            fullStates.push({ champions: team, nativeCounts, score, usedKeys, key, slots: targetSlots, mfBranch: null })
           }
         }
       }
@@ -273,7 +308,7 @@ export const suggestTeams = action({
       }
 
       const scoreBreakdown: ScoreBreakdown = { traits: [], balance: [], adjustments: [] }
-      const { score, balance } = scoreTeam(state.nativeCounts, state.slots, state.champions, scoreBreakdown)
+      const { score, balance } = scoreTeam(state.nativeCounts, state.slots, state.champions, state.usedKeys, scoreBreakdown)
       return [{
         champions: state.champions.map((champ: any) => ({
           ...champ,
@@ -524,8 +559,10 @@ function calculateTeamScoreFromCounts(
   championStars: Record<string, number>,
   findingSmeech: boolean,
   emblems: ReadonlyArray<[string, number]>,
+  meta: OptimizerMetaPrior | null,
+  keys: ReadonlySet<string>,
   breakdown?: ScoreBreakdown,
-): { score: number; balance: CompositionBalance } {
+): { score: number; balance: CompositionBalance; metaPoints: number } {
   const isSet19 = setKey === 'TFTSet19'
   const placement = isSet19 && emblems.length ? fitSet19Emblems(nativeCounts, emblems, team, championStars) : undefined
   const rawTraitCounts = placement?.counts ?? (emblems.length && !isSet19
@@ -572,6 +609,13 @@ function calculateTeamScoreFromCounts(
   )
   totalScore += balance.scoreDelta
 
+  const evidence = teamSize === targetTeamSize ? meta?.score(keys, rawTraitCounts) : null
+  const metaPoints = evidence?.points ?? 0
+  totalScore += metaPoints
+  if (evidence && breakdown) recordScore(breakdown.adjustments,
+    `VN ranked meta (24h) · ${evidence.games} archetype boards · ${Math.round(evidence.similarity * 100)}% lineup match`,
+    metaPoints)
+
   if (findingSmeech) {
     // During the beam search, favor more completed synergies and then progress toward other first breakpoints.
     // The final result is independently filtered by the actual number of activated traits.
@@ -588,7 +632,7 @@ function calculateTeamScoreFromCounts(
     }
   }
 
-  return { score: totalScore, balance }
+  return { score: totalScore, balance, metaPoints }
 }
 
 function calculateRegionScoreFromCounts(

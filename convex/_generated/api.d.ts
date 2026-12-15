@@ -20,6 +20,7 @@ import type * as gameRules from "../gameRules.js";
 import type * as mutations_champions from "../mutations/champions.js";
 import type * as mutations_seed from "../mutations/seed.js";
 import type * as optimizer from "../optimizer.js";
+import type * as optimizerMeta from "../optimizerMeta.js";
 import type * as optimizerMissFortune from "../optimizerMissFortune.js";
 import type * as optimizerRoles from "../optimizerRoles.js";
 import type * as optimizerSet19 from "../optimizerSet19.js";
@@ -60,6 +61,7 @@ declare const fullApi: ApiFromModules<{
   "mutations/champions": typeof mutations_champions;
   "mutations/seed": typeof mutations_seed;
   optimizer: typeof optimizer;
+  optimizerMeta: typeof optimizerMeta;
   optimizerMissFortune: typeof optimizerMissFortune;
   optimizerRoles: typeof optimizerRoles;
   optimizerSet19: typeof optimizerSet19;

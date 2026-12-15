@@ -15,7 +15,7 @@ import type { MetaSnapshot, SampleCohort } from './vnMetaModel'
 
 type Visibility = Infer<typeof metaVisibility>
 type Mode = 'off' | Visibility
-type SnapshotResult = { access: 'denied' } | { access: 'ok'; snapshot: MetaSnapshot | null } | null
+export type VnMetaSnapshotResult = { access: 'denied' } | { access: 'ok'; snapshot: MetaSnapshot | null } | null
 
 const MIN_RETRY_MS = 120_000
 const LEASE_MS = 10 * 60_000
@@ -50,7 +50,7 @@ export const status = query({
 
 export const get = query({
     args: { window: metaWindow, cohort: metaCohort },
-    handler: async (ctx, { window, cohort }): Promise<SnapshotResult> => {
+    handler: async (ctx, { window, cohort }): Promise<VnMetaSnapshotResult> => {
         const visibility = servingMode()
         if (visibility === 'off') return { access: 'denied' }
         if (visibility === 'private') {
