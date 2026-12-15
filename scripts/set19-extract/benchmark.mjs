@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { getChampionSlotCost, SMEECH_UNLOCK } from '../../convex/gameRules.ts'
+import { createOptimizerMetaPrior } from '../../convex/optimizerMeta.ts'
 import { assessReference, boardKey } from './benchmarkMetrics.mjs'
 
 const SET = 'TFTSet19'
@@ -54,7 +55,7 @@ async function withConvex(run) {
 async function benchmark({ call, snapshots }, goldenOnly) {
   const [set, catalog, collabs, cms, snapshotsFound] = await Promise.all([
     call('sets:getActive'),
-    call('queries:getActiveSetData', { include: ['champions', 'items'] }),
+    call('queries:getActiveSetData', { include: ['champions', 'traits', 'items'] }),
     call('content:list', { kind: 'collab', setKey: SET }),
     goldenOnly ? [] : call('content:list', { kind: 'comp', setKey: SET }),
     goldenOnly ? [] : snapshots(),
@@ -70,8 +71,17 @@ async function benchmark({ call, snapshots }, goldenOnly) {
     return champions
   }
   // Snapshots are operator-only CLI reads, never exposed from the benchmark over an API.
-  const snapshot = snapshotsFound.filter(s => s.setKey === SET && s.window === '7d' && s.cohort === 'all' && s.expiresAt > Date.now())
+  const now = Date.now()
+  const latestSnapshot = (window) => snapshotsFound.filter(s => s.setKey === SET && s.window === window && s.cohort === 'all' && s.expiresAt > now)
     .sort((a, b) => b.generatedAt - a.generatedAt)[0]
+  const snapshot = latestSnapshot('7d')
+  const metaWindow = latestSnapshot('24h')
+  const priors = new Map()
+  const auditMeta = (slots, { champions, activeTraits }) => {
+    if (!metaWindow) return null
+    if (!priors.has(slots)) priors.set(slots, createOptimizerMetaPrior(metaWindow, SET, slots, catalog.champions, catalog.traits, now))
+    return priors.get(slots)?.score(new Set(champions.map(c => c.key)), Object.fromEntries(activeTraits.map(t => [t.key, t.count]))) ?? null
+  }
   const selected = GOLDEN.map(row => {
     if (!referenceBoard(row.keys, row.level)) throw new Error(`Invalid golden reference: ${row.id}`)
     return { ...row, source: 'golden' }
@@ -96,7 +106,7 @@ async function benchmark({ call, snapshots }, goldenOnly) {
   const cache = new Map()
   function search(level, mode, { include = [], block = [], ...rest } = {}) {
     const input = {
-      teamSize: level, mode, emblemIds: [], ...rest,
+      teamSize: level, mode, emblemIds: [], metaScoring: false, ...rest,
       mustHaveChampIds: include.map(key => resolve(key)._id),
       blockedChampIds: block.map(key => resolve(key)._id),
     }
@@ -117,6 +127,7 @@ async function benchmark({ call, snapshots }, goldenOnly) {
       }
       const candidates = boards.filter(b => b.slots === row.level).map(b => ({ score: b.score, keys: b.champions.map(c => c.key) }))
       references.push({ ...row, keys, mode, returned: candidates.length, partial: boards.length - candidates.length,
+        metaAudit: auditMeta(row.level, reference),
         ...assessReference(keys, candidates, reference.score, TOP_K) })
     }
   }
@@ -161,6 +172,7 @@ async function benchmark({ call, snapshots }, goldenOnly) {
     cms: { edited: cmsEdited.length, used: fromCms.length },
     vnMeta: snapshot ? { generatedAt: snapshot.generatedAt, window: snapshot.window, cohort: snapshot.cohort,
       matches: snapshot.matches, boards: snapshot.boards, used: seen.size } : null,
+    metaAuditWindow: metaWindow ? { generatedAt: metaWindow.generatedAt, matches: metaWindow.matches } : null,
     coverage, references, probes }
 }
 
@@ -178,9 +190,10 @@ function display(report) {
     closest: `${row.bestOverlap.shared}/${row.bestOverlap.total}`,
     scores: `${row.referenceScore} / ${row.bestScore ?? '—'}`,
     'rank if inserted': row.ifInserted?.join('–') ?? '—',
+    '24h meta Δ (audit)': row.metaAudit?.points ?? '—',
   })))
   console.table(report.probes)
-  console.log('Scores: forced reference / top search result. VN Meta compares lineup only, not placement or board strength.')
+  console.log('Scores: forced reference / top search result, meta scoring disabled for both. The separate 24h audit is descriptive, not held-out validation.')
 }
 
 const { values } = parseArgs({ options: { json: { type: 'boolean' }, 'golden-only': { type: 'boolean' } } })

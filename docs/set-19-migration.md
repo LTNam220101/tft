@@ -233,6 +233,8 @@ The fixed references are the two level-8 Pyke boards from optimizer feedback. Th
 
 Set 19 optimizer points are strategy scores, not predicted strength. Wide favors activating more non-unique traits; Deep gives larger bonuses for reaching subsequent breakpoints. The highest-scoring results come first; lower slots also surface different roster cores rather than only one-unit variants. Emblems must fit real holders before advancing a breakpoint. The breakdown separates trait credit, estimated role balance, champion tier, selected stars, and level-based shop-access penalties.
 
+With VN Meta access, Wide and Deep also use the latest `24h/all` sample. Similar rosters with the same estimated slot count and active core traits receive up to ±8 points based on the archetype's average placement, shrunk toward 4.5; popularity is not a bonus. A strong observed lineup can enter the candidate set only if it meets the requested inputs and Set 19 rules. The sample is rolling, not patch-pinned, and observes final boards, not a controlled strength or win-rate test. Private VN Meta requires CMS access; expired or small samples and Smeech searches use the normal score. The benchmark switches this scoring off for its baseline and shows `24h meta Δ` separately as an in-sample audit.
+
 - Seed: run against a dev Convex deployment, compare counts above, spot-check Akali x2, an emblem, a unique-trait champion, an augment with `\r\n`.
 - Images: load `/roll` and `/builder`, confirm no 404 in the network tab for champion, trait, item, augment icons.
 - Text: render a trait tooltip and an augment with `<rules>`; confirm no tag or rules text leaks.
