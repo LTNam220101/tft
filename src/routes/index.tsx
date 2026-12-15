@@ -6,6 +6,7 @@ import { api } from "../../convex/_generated/api";
 import { SMEECH_UNLOCK, getChampionSlotCost, getSetLabel } from "../../convex/gameRules";
 import { buildTraitTooltipRows } from "../traitTooltip";
 import type { CSSProperties } from "react";
+import type { EmblemPriority } from "../../convex/gameRules";
 import type { ScoreLine } from "../../convex/optimizerSetBonuses";
 import { getImageUrl } from "~/utils";
 
@@ -31,6 +32,8 @@ export const Route = createFileRoute('/')({
 type TraitTooltipPlacement = "iconRow" | "pillRow";
 
 type Picker = "emblems" | "include" | "block" | "collab";
+
+type SelectedEmblem = { copies: number; priority: EmblemPriority };
 
 type AiMessage =
     | { role: "user"; text: string }
@@ -176,7 +179,7 @@ function HomeComponent() {
     const allChampions = useQuery(api.queries.listChampions, {}) || [];
     const collabPresets = useQuery(api.content.list, isSet19 ? { kind: "collab", setKey: activeSet.setKey } : "skip");
 
-    const [selectedEmblemKeys, setSelectedEmblemKeys] = useState<string[]>([]);
+    const [selectedEmblems, setSelectedEmblems] = useState<Map<string, SelectedEmblem>>(() => new Map());
     const [selectedChampIds, setSelectedChampIds] = useState<string[]>([]);
     const [blockedChampIds, setBlockedChampIds] = useState<string[]>([]);
     const [teamSize, setTeamSize] = useState(9);
@@ -231,7 +234,12 @@ function HomeComponent() {
             const forcedIds = findingSmeech ? parsed.mustHaveChampIds.filter((id) => id !== smeechId) : parsed.mustHaveChampIds;
             const parsedMode = isSet19 && parsed.mode === "bronze" ? "wide" : parsed.mode;
             setSelectedChampIds(forcedIds);
-            setSelectedEmblemKeys(parsed.emblemIds);
+            const emblemsFromPrompt = new Map<string, SelectedEmblem>();
+            for (const key of parsed.emblemIds) {
+                const existing = emblemsFromPrompt.get(key);
+                emblemsFromPrompt.set(key, { copies: (existing?.copies ?? 0) + 1, priority: 1 });
+            }
+            setSelectedEmblems(emblemsFromPrompt);
             setTeamSize(parsed.teamSize);
             setOptMode(parsedMode);
 
@@ -319,23 +327,28 @@ function HomeComponent() {
         return true;
     });
 
-    const addEmblem = (key: string) => {
-        setSelectedEmblemKeys(prev => [...prev, key]);
-    };
-
-    const removeEmblem = (key: string) => {
-        setSelectedEmblemKeys(prev => {
-            const index = prev.lastIndexOf(key);
-            if (index === -1) return prev;
-            const next = [...prev];
-            next.splice(index, 1);
+    const changeEmblemCopies = (key: string, delta: 1 | -1) => {
+        setSelectedEmblems(prev => {
+            const current = prev.get(key);
+            const copies = (current?.copies ?? 0) + delta;
+            const next = new Map(prev);
+            if (copies > 0) next.set(key, { copies, priority: current?.priority ?? 1 });
+            else next.delete(key);
             return next;
         });
+        setResults(null);
     };
 
-    const getEmblemCount = (key: string) => {
-        return selectedEmblemKeys.filter(k => k === key).length;
+    const changeEmblemPriority = (key: string, priority: EmblemPriority) => {
+        setSelectedEmblems(prev => {
+            const current = prev.get(key);
+            return current ? new Map(prev).set(key, { ...current, priority }) : prev;
+        });
+        setResults(null);
     };
+
+    let selectedEmblemCount = 0;
+    for (const { copies } of selectedEmblems.values()) selectedEmblemCount += copies;
 
     const toggleChamp = (id: string) => {
         setSelectedChampIds(prev =>
@@ -357,8 +370,15 @@ function HomeComponent() {
         setLoading(true);
         setResults(null);
         try {
+            const emblemIds: string[] = [];
+            const emblemPriorities: Record<string, EmblemPriority> = {};
+            for (const [key, { copies, priority }] of selectedEmblems) {
+                for (let i = 0; i < copies; i++) emblemIds.push(key);
+                if (priority !== 1) emblemPriorities[key] = priority;
+            }
             const res = await suggest({
-                emblemIds: selectedEmblemKeys,
+                emblemIds,
+                emblemPriorities,
                 teamSize: searchLevel,
                 mode: optMode,
                 mustHaveChampIds: selectedChampIds,
@@ -375,7 +395,7 @@ function HomeComponent() {
     };
 
     const pickerOptions = {
-        emblems: { label: "Emblems", summary: `${selectedEmblemKeys.length} selected`, clear: () => setSelectedEmblemKeys([]), count: selectedEmblemKeys.length },
+        emblems: { label: "Emblems", summary: `${selectedEmblemCount} selected`, clear: () => { setSelectedEmblems(new Map()); setResults(null); }, count: selectedEmblemCount },
         include: { label: "Include", summary: `${selectedChampSlots} / ${searchLevel} slots`, clear: () => setSelectedChampIds([]), count: selectedChampIds.length },
         block: { label: "Block", summary: `${blockedChampIds.length} blocked`, clear: () => setBlockedChampIds([]), count: blockedChampIds.length },
         collab: { label: "Collab", summary: selectedCollab?.title ?? "No group selected", clear: () => { setCollabPresetKey(""); setResults(null); }, count: selectedCollab ? 1 : 0 },
@@ -383,7 +403,7 @@ function HomeComponent() {
     const pickerTabs: Array<Picker> = isSet19 ? ["emblems", "include", "block", "collab"] : ["emblems", "include", "block"];
     const picker = !isSet19 && pickerTab === "collab" ? "emblems" : pickerTab;
     const currentPicker = pickerOptions[picker];
-    const pickerLocked = picker === "collab" && (loading || aiParsing);
+    const pickerLocked = (picker === "collab" || picker === "emblems") && (loading || aiParsing);
     const search = pickerSearch.trim().toLowerCase();
     const matchesSearch = (name?: string) => !search || name?.toLowerCase().includes(search);
     const pickerEmblems = picker === "emblems" ? emblems.filter(({ name }) => matchesSearch(name)) : [];
@@ -500,15 +520,15 @@ function HomeComponent() {
                                             ) : (
                                                 <div className="grid grid-cols-4 gap-2 sm:grid-cols-8 lg:grid-cols-4">
                                                     {pickerEmblems.map((emblem) => {
-                                                        const count = getEmblemCount(emblem.key!);
+                                                        const count = selectedEmblems.get(emblem.key!)?.copies ?? 0;
                                                         const name = emblem.name?.replace(/ emblem$/i, "");
                                                         const iconPath = emblem.iconPath || emblemTraits?.find(
                                                             (trait) => trait.name?.toLowerCase() === name?.toLowerCase(),
                                                         )?.iconPath;
                                                         return (
                                                             <div key={emblem.key} className="relative min-w-0">
-                                                                <button type="button" aria-label={`Add ${emblem.name}`} title={emblem.name}
-                                                                    onClick={() => addEmblem(emblem.key!)}
+                                                                <button type="button" aria-label={`Add ${emblem.name}`} title={emblem.name} disabled={pickerLocked}
+                                                                    onClick={() => changeEmblemCopies(emblem.key!, 1)}
                                                                     className={`w-full rounded-lg border p-1 text-xs hover:bg-white/10 ${count ? "border-amber-400 bg-amber-500/15" : "border-white/10"}`}>
                                                                     {iconPath ? (
                                                                         <img src={getImageUrl(iconPath)} alt="" loading="lazy" className="aspect-square w-full rounded" />
@@ -517,8 +537,8 @@ function HomeComponent() {
                                                                     {count > 0 && <span className="absolute right-1 top-1 rounded bg-amber-400 px-1 text-xs font-bold text-black">{count}</span>}
                                                                 </button>
                                                                 {count > 0 && (
-                                                                    <button type="button" aria-label={`Remove one ${emblem.name}`}
-                                                                        onClick={() => removeEmblem(emblem.key!)}
+                                                                    <button type="button" aria-label={`Remove one ${emblem.name}`} disabled={pickerLocked}
+                                                                        onClick={() => changeEmblemCopies(emblem.key!, -1)}
                                                                         className="absolute left-1 top-1 flex size-6 items-center justify-center rounded bg-gray-950 text-sm font-bold text-white hover:bg-red-700">−</button>
                                                                 )}
                                                             </div>
@@ -554,6 +574,31 @@ function HomeComponent() {
                                             <button type="button" disabled={pickerLocked || !currentPicker.count} onClick={currentPicker.clear}
                                                 className="text-amber-300 underline disabled:text-gray-500 disabled:no-underline">Clear selection</button>
                                         </div>
+                                        {picker === "emblems" && selectedEmblems.size > 0 && (
+                                            <fieldset className="space-y-1.5 rounded-lg border border-white/10 px-2.5 pb-2">
+                                                <legend className="px-1 text-xs font-bold text-gray-100">Emblem priority</legend>
+                                                <p className="text-xs text-gray-400">Set one or more to High or Focus to favor their trait breakpoints.</p>
+                                                {[...selectedEmblems].map(([key, { copies, priority }]) => {
+                                                    const name = emblems.find((emblem) => emblem.key === key)?.name?.replace(/ emblem$/i, "") ?? key;
+                                                    return (
+                                                        <label key={key} className="flex items-center justify-between gap-2 text-xs">
+                                                            <span className="min-w-0 truncate" title={name}>{name} <span className="text-gray-400">×{copies}</span></span>
+                                                            <select
+                                                                aria-label={`${name} emblem priority`}
+                                                                disabled={pickerLocked}
+                                                                value={priority}
+                                                                onChange={(event) => changeEmblemPriority(key, Number(event.target.value) as EmblemPriority)}
+                                                                className={`h-8 shrink-0 rounded-md border px-2 text-xs font-semibold ${priority === 1 ? "border-white/15 bg-gray-950 text-gray-300" : "border-amber-500/60 bg-gray-950 text-amber-300"}`}
+                                                            >
+                                                                <option value={1}>1 · Normal</option>
+                                                                <option value={2}>2 · High</option>
+                                                                <option value={3}>3 · Focus</option>
+                                                            </select>
+                                                        </label>
+                                                    );
+                                                })}
+                                            </fieldset>
+                                        )}
                                     </div>
                                 )}
                             </div>

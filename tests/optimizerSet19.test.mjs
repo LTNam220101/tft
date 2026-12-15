@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fitSet19Emblems, keepDiverseBoards, scoreSet19Traits } from '../convex/optimizerSet19.ts'
+import { scoreEmblemPriorities } from '../convex/optimizerSetBonuses.ts'
 
 const traits = new Map([
   ['rock', { effects: [3, 4, 5, 7].map(min_units => ({ min_units })) }],
@@ -44,6 +45,28 @@ test('emblems can move to other holders to make room, and K/DA counts eligible h
   assert.deepEqual(fitSet19Emblems({}, emblems, team.toReversed(), {}).fitted, fitted)
   const kda = fitSet19Emblems({ DA_KDA19: 3 }, [['DA_KDA19', 1]], [champ('ahri', 'DA_KDA19'), champ('tank'), champ('carry')], { ahri: 3, tank: 1, carry: 2 })
   assert.equal(kda.counts.DA_KDA19, 5)
+})
+
+test('two prioritized emblems add independent breakpoint points without changing the third', () => {
+  const priorities = new Map([['rock', 3], ['jazz', 2], ['collab', 1]])
+  const lines = []
+  const native = { rock: 3, jazz: 1, collab: 1 }
+  assert.equal(scoreEmblemPriorities(priorities, { rock: 4, jazz: 2, collab: 2 }, native, traits, 0, lines), 21)
+  assert.deepEqual(lines.map(line => line.points), [16, 5])
+  assert.equal(scoreEmblemPriorities(priorities, { rock: 3, jazz: 1, collab: 2 }, native, traits, 0), 0)
+  assert.equal(scoreEmblemPriorities(priorities, { rock: 2 }, { rock: 1 }, traits, 0), 0)
+  assert.ok(scoreEmblemPriorities(priorities, { rock: 2 }, { rock: 1 }, traits, 1) > 0)
+})
+
+test('focus gets a real emblem slot ahead of equally eligible normal emblems', () => {
+  const team = [champ('DA_BaronNashor19')]
+  const emblems = [['a', 1], ['b', 1], ['c', 1], ['rock', 1], ['jazz', 1]]
+  const normal = fitSet19Emblems({}, emblems, team, {})
+  assert.equal(normal.fitted.rock, 0)
+  const weighted = fitSet19Emblems({}, emblems, team, {}, new Map([['rock', 3], ['jazz', 2]]))
+  assert.equal(weighted.fitted.rock, 1)
+  assert.equal(weighted.fitted.jazz, 1)
+  assert.equal(Object.values(weighted.fitted).reduce((sum, count) => sum + count, 0), 3)
 })
 
 test('diverse beam keeps a disconnected core that would lose to one-unit variants', () => {
