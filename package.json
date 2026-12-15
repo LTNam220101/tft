@@ -8,6 +8,7 @@
     "dev:web": "vite dev",
     "dev:ts": "tsc -b -w",
     "dev:convex": "npx convex dev",
+    "benchmark:set19": "node --experimental-strip-types scripts/set19-extract/benchmark.mjs",
     "build": "vite build && tsc --noEmit",
     "start": "node .output/server/index.mjs",
     "format": "prettier --write .",

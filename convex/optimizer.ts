@@ -17,6 +17,7 @@ import {
   scoreCoreTraitContribution,
   setSpecificTeamScoreDelta,
 } from './optimizerSetBonuses'
+import { fitSet19Emblems, keepDiverseBoards, scoreSet19Traits } from './optimizerSet19'
 import type { ActionCtx } from './_generated/server'
 import type { CompositionBalance } from './optimizerRoles'
 import type { ScoreLine } from './optimizerSetBonuses'
@@ -91,10 +92,14 @@ export const suggestTeams = action({
       mustHaveChampIds.includes(c._id),
     )
     const initialSlots = lockedInChamps.reduce((sum, champ) => sum + getChampionSlotCost(champ), 0)
-    const targetSlots = findingSmeech ? SMEECH_UNLOCK.level : Math.max(teamSize, initialSlots)
-    if (initialSlots > targetSlots) return []
-
+    const targetSlots = findingSmeech ? SMEECH_UNLOCK.level : isSet19 ? teamSize : Math.max(teamSize, initialSlots)
     const blockedIds = new Set(blockedChampIds)
+    if (initialSlots > targetSlots || (isSet19 && (
+      !Number.isInteger(targetSlots) || targetSlots < 1 || targetSlots > 10 ||
+      lockedInChamps.some(c => blockedIds.has(c._id)) ||
+      lockedInChamps.length !== new Set(mustHaveChampIds).size
+    ))) return []
+
     // Seven-cost units can only enter through the mandatory picks above.
     // Other Set 19 unlocks remain eligible once their required level is met.
     const champions = availableRoster.filter((c) =>
@@ -119,7 +124,7 @@ export const suggestTeams = action({
       emblemCounts[tk] = (emblemCounts[tk] || 0) + 1
     }
 
-    let beam: Array<{
+    type SearchState = {
       champions: Array<any>
       usedKeys: Set<string>
       nativeCounts: Record<string, number>
@@ -127,7 +132,8 @@ export const suggestTeams = action({
       key: string
       mfBranch: string | null
       slots: number
-    }> = [
+    }
+    let beam: Array<SearchState> = [
       {
         champions: lockedInChamps,
         usedKeys: new Set(lockedInChamps.map((c: any) => c.key!)),
@@ -142,19 +148,11 @@ export const suggestTeams = action({
       },
     ]
 
-    const initialScoreObj = calculateTeamScoreFromCounts(
-      beam[0].nativeCounts,
-      beam[0].slots,
-      emblemCounts,
-      traitMap,
-      mode,
-      beam[0].champions,
-      setKey,
-      targetSlots,
-      championStars,
-      findingSmeech,
-    )
-    beam[0].score = initialScoreObj.score
+    const emblems = Object.entries(emblemCounts)
+    const compareStates = (a: SearchState, b: SearchState) => b.score - a.score || a.key.localeCompare(b.key)
+    const scoreTeam = (nativeCounts: Record<string, number>, slots: number, team: SearchState['champions'], breakdown?: ScoreBreakdown) =>
+      calculateTeamScoreFromCounts(nativeCounts, slots, emblemCounts, traitMap, mode, team,
+        setKey, targetSlots, championStars, findingSmeech, emblems, breakdown)
 
     const beamWidth = findingSmeech ? 140 : 60
     const maxSteps = Math.max(0, targetSlots - initialSlots)
@@ -164,15 +162,7 @@ export const suggestTeams = action({
         break
       }
 
-      const nextCandidates: Array<{
-        champions: Array<any>
-        score: number
-        usedKeys: Set<string>
-        nativeCounts: Record<string, number>
-        key: string
-        mfBranch: string | null
-        slots: number
-      }> = []
+      const nextCandidates: Array<SearchState> = []
       const seenKeys = new Set<string>()
 
       for (const state of beam) {
@@ -185,48 +175,18 @@ export const suggestTeams = action({
         }
 
         const remainingSlots = targetSlots - state.slots
+        // Set 19 allows independent carries, frontliners, and a second synergy cluster.
+        const needsSharedTrait = !isSet19 && (state.champions.length > 0 || emblems.length > 0) &&
+          !isTeamComplete(state.nativeCounts, emblemCounts, traitMap, targetSlots, state.champions, championStars)
 
         for (const candidate of champions) {
           if (state.usedKeys.has(candidate.key!)) continue
 
           const candidateSlots = getChampionSlotCost(candidate)
           if (candidateSlots > remainingSlots) continue
+          if (needsSharedTrait && !candidate.traits?.some(t => t.id in state.nativeCounts || t.id in emblemCounts)) continue
 
-          const nativeForFilters = state.nativeCounts
-
-          const hasSharedTrait = candidate.traits?.some(
-            (t: any) =>
-              nativeForFilters[t.id] !== undefined ||
-              emblemCounts[t.id] !== undefined,
-          )
-
-          // Filter: candidate must share at least 1 trait with current team/emblems
-          // if it's not the very first champion (and no emblems).
-          if (!findingSmeech && (state.champions.length > 0 || Object.keys(emblemCounts).length > 0)) {
-            const isComplete = isTeamComplete(
-              nativeForFilters,
-              emblemCounts,
-              traitMap,
-              targetSlots,
-              state.champions,
-              championStars,
-            )
-            if (!hasSharedTrait && !isComplete) continue
-          }
-
-          const newNativeCounts = { ...state.nativeCounts }
-          if (candidate.traits) {
-            for (const t of candidate.traits) {
-              const amount = getChampionTraitAmount(candidate, t, championStars[candidate.key ?? ''])
-              newNativeCounts[t.id] = (newNativeCounts[t.id] || 0) + amount
-            }
-          }
-
-          const newTeam = [...state.champions, candidate]
-          const newTeamKeys = [
-            ...Array.from(state.usedKeys),
-            candidate.key!,
-          ].sort()
+          const newTeamKeys = [...state.usedKeys, candidate.key!].sort()
           const teamKey = newTeamKeys.join(',')
 
           const mfBranch: string | null = state.mfBranch ?? null
@@ -235,19 +195,13 @@ export const suggestTeams = action({
           seenKeys.add(dedupeKey)
 
           const newSlots = state.slots + candidateSlots
-
-          const { score } = calculateTeamScoreFromCounts(
-            newNativeCounts,
-            newSlots,
-            emblemCounts,
-            traitMap,
-            mode,
-            newTeam,
-            setKey,
-            targetSlots,
-            championStars,
-            findingSmeech,
-          )
+          const newNativeCounts = { ...state.nativeCounts }
+          for (const trait of candidate.traits ?? []) {
+            const amount = getChampionTraitAmount(candidate, trait, championStars[candidate.key ?? ''])
+            newNativeCounts[trait.id] = (newNativeCounts[trait.id] ?? 0) + amount
+          }
+          const newTeam = [...state.champions, candidate]
+          const { score } = scoreTeam(newNativeCounts, newSlots, newTeam)
 
           nextCandidates.push({
             champions: newTeam,
@@ -263,17 +217,44 @@ export const suggestTeams = action({
 
       if (nextCandidates.length === 0) break
 
-      // Prune beam
-      beam = nextCandidates
-        .sort((a, b) => {
-          if (b.score !== a.score) return b.score - a.score
-          return a.key.localeCompare(b.key)
-        })
-        .slice(0, beamWidth)
+      nextCandidates.sort(compareStates)
+      beam = isSet19 && !findingSmeech
+        ? step + 1 < maxSteps
+          ? keepDiverseBoards(nextCandidates, beamWidth, Math.floor(beamWidth * 2 / 3))
+          : nextCandidates
+        : nextCandidates.slice(0, beamWidth)
     }
 
-    const fullStates = beam.filter((state) => state.slots >= targetSlots)
-    const finalBeam = findingSmeech || fullStates.length > 0 ? fullStates : beam
+    const fullStates = beam.filter(state => state.slots === targetSlots)
+    if (isSet19 && !findingSmeech && fullStates.length) {
+      const forced = new Set(lockedInChamps.map(champ => champ.key))
+      const seen = new Set(fullStates.map(state => state.key))
+      const seeds = keepDiverseBoards(fullStates, 8, 2, 2)
+      for (const state of seeds) {
+        for (const [index, previous] of state.champions.entries()) {
+          if (forced.has(previous.key)) continue
+          const slotCost = getChampionSlotCost(previous)
+          for (const candidate of champions) {
+            if (state.usedKeys.has(candidate.key!) || slotCost !== getChampionSlotCost(candidate)) continue
+            const keys = [...state.usedKeys].filter(key => key !== previous.key)
+            keys.push(candidate.key!)
+            const key = `${keys.sort().join(',')}|`
+            if (seen.has(key)) continue
+            seen.add(key)
+            const team = state.champions.slice()
+            team[index] = candidate
+            const nativeCounts = getNativeCounts(team, championStars)
+            const { score } = scoreTeam(nativeCounts, targetSlots, team)
+            fullStates.push({ champions: team, nativeCounts, score, usedKeys: new Set(keys), key, slots: targetSlots, mfBranch: null })
+          }
+        }
+      }
+      fullStates.sort(compareStates)
+    }
+    // Keep the leading scores unchanged and show alternative cores below them.
+    const finalBeam = isSet19 && !findingSmeech
+      ? keepDiverseBoards(fullStates, beamWidth, 10, 2).sort(compareStates)
+      : isSet19 || fullStates.length > 0 ? fullStates.slice(0, beamWidth) : beam
 
     return finalBeam.flatMap((state) => {
       const activeTraits = getActiveTraitsFromCounts(
@@ -285,16 +266,14 @@ export const suggestTeams = action({
         state.champions,
         state.mfBranch,
         championStars,
+        emblems,
       )
       if (findingSmeech && activeTraits.filter((t) => !t.unique && t.tier > 0).length < SMEECH_UNLOCK.activeTraits) {
         return []
       }
 
       const scoreBreakdown: ScoreBreakdown = { traits: [], balance: [], adjustments: [] }
-      const { score, balance } = calculateTeamScoreFromCounts(
-        state.nativeCounts, state.slots, emblemCounts, traitMap, mode,
-        state.champions, setKey, targetSlots, championStars, findingSmeech, scoreBreakdown,
-      )
+      const { score, balance } = scoreTeam(state.nativeCounts, state.slots, state.champions, scoreBreakdown)
       return [{
         champions: state.champions.map((champ: any) => ({
           ...champ,
@@ -529,8 +508,8 @@ function countsWithEmblems(
 }
 
 /**
- * @param teamSize Current roster length (beam step) — emblem slots.
- * @param targetTeamSize Requested final board size — 4★/5★ cost penalties.
+ * @param teamSize Current board slots (beam step).
+ * @param targetTeamSize Requested final board size and level for shop-access penalties.
  * @param breakdown Collect scoring details only for boards returned to the caller.
  */
 function calculateTeamScoreFromCounts(
@@ -544,17 +523,19 @@ function calculateTeamScoreFromCounts(
   targetTeamSize: number,
   championStars: Record<string, number>,
   findingSmeech: boolean,
+  emblems: ReadonlyArray<[string, number]>,
   breakdown?: ScoreBreakdown,
 ): { score: number; balance: CompositionBalance } {
-  const rawTraitCounts = countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
+  const isSet19 = setKey === 'TFTSet19'
+  const placement = isSet19 && emblems.length ? fitSet19Emblems(nativeCounts, emblems, team, championStars) : undefined
+  const rawTraitCounts = placement?.counts ?? (emblems.length && !isSet19
+    ? countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
+    : nativeCounts)
 
-  let totalScore = scoreCoreTraitContribution(
-    rawTraitCounts,
-    traitMap,
-    mode,
-    emblemCounts,
-    breakdown?.traits,
-  )
+  let totalScore = isSet19
+    ? scoreSet19Traits(rawTraitCounts, traitMap, mode === 'deep' ? 'deep' : 'wide', emblems, placement?.fitted,
+        targetTeamSize - teamSize, breakdown?.traits)
+    : scoreCoreTraitContribution(rawTraitCounts, traitMap, mode, emblemCounts, breakdown?.traits)
 
   const setDelta = setSpecificTeamScoreDelta(
     setKey,
@@ -567,14 +548,19 @@ function calculateTeamScoreFromCounts(
   if (breakdown) recordScore(breakdown.adjustments, 'Set-specific rules', setDelta)
 
   let rosterCost = 0
+  let starBonus = 0
   let tierPenalty = 0
   for (const c of team) {
-    rosterCost += c.cost
-    tierPenalty += highCostUnitPenalty(c, targetTeamSize)
+    const cost = c.cost ?? 0
+    rosterCost += isSet19 ? Math.min(4, Math.max(1, cost - 1)) : cost
+    if (isSet19) starBonus += 3 * ((championStars[c.key ?? ''] ?? 1) - 1)
+    const penalty = highCostUnitPenalty(c, targetTeamSize)
+    tierPenalty += isSet19 ? Math.ceil(penalty / 4) : penalty
   }
-  totalScore += rosterCost + tierPenalty
+  totalScore += rosterCost + starBonus + tierPenalty
   if (breakdown) {
-    recordScore(breakdown.adjustments, 'Champion gold cost', rosterCost)
+    recordScore(breakdown.adjustments, isSet19 ? 'Champion tier (capped)' : 'Champion gold cost', rosterCost)
+    recordScore(breakdown.adjustments, 'Selected star levels', starBonus)
     recordScore(breakdown.adjustments, `High-cost unit penalty at level ${targetTeamSize}`, tierPenalty)
   }
 
@@ -704,8 +690,11 @@ function getActiveTraitsFromCounts(
   team?: any[],
   mfOptionalTrait?: string | null,
   championStars?: Record<string, number>,
+  emblems?: ReadonlyArray<[string, number]>,
 ) {
-  let displayCounts = countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
+  let displayCounts = setKey === 'TFTSet19' && emblems && team
+    ? emblems.length ? fitSet19Emblems(nativeCounts, emblems, team, championStars ?? {}).counts : nativeCounts
+    : countsWithEmblems(nativeCounts, emblemCounts, teamSize, team, championStars)
 
   if (
     setKey === 'TFTSet17' &&

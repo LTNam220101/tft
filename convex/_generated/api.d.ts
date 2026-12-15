@@ -22,6 +22,7 @@ import type * as mutations_seed from "../mutations/seed.js";
 import type * as optimizer from "../optimizer.js";
 import type * as optimizerMissFortune from "../optimizerMissFortune.js";
 import type * as optimizerRoles from "../optimizerRoles.js";
+import type * as optimizerSet19 from "../optimizerSet19.js";
 import type * as optimizerSetBonuses from "../optimizerSetBonuses.js";
 import type * as queries from "../queries.js";
 import type * as rankHistory from "../rankHistory.js";
@@ -61,6 +62,7 @@ declare const fullApi: ApiFromModules<{
   optimizer: typeof optimizer;
   optimizerMissFortune: typeof optimizerMissFortune;
   optimizerRoles: typeof optimizerRoles;
+  optimizerSet19: typeof optimizerSet19;
   optimizerSetBonuses: typeof optimizerSetBonuses;
   queries: typeof queries;
   rankHistory: typeof rankHistory;

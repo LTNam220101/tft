@@ -58,9 +58,9 @@ function BoardScoreDetails({ score, breakdown }: {
     if (!breakdown) return null;
     return <details onToggle={(event) => setExpanded(event.currentTarget.open)}
         className="mb-4 rounded-lg border border-white/10 bg-[#101018] px-3 text-sm">
-        <summary className="cursor-pointer py-2 font-semibold text-amber-300">Why {Math.round(score)} power?</summary>
+        <summary className="cursor-pointer py-2 font-semibold text-amber-300">How is {Math.round(score)} scored?</summary>
         {expanded && <div className="space-y-3 pb-3">
-            <p className="text-xs text-gray-300">Power ranks optimizer results, not match win rates. Roles are estimates and contribute only a small adjustment. Main tanks, off-tanks, and bruisers can all cover the frontline.</p>
+            <p className="text-xs text-gray-300">This score ranks suggestions for the selected strategy. It is not a win-rate estimate. Role labels contribute only a small adjustment.</p>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {([
                     ["Traits & emblems", breakdown.traits],
@@ -736,7 +736,7 @@ function HomeComponent() {
                                         <div className="flex items-center gap-3 flex-wrap">
                                             <span className="text-gray-500 font-mono text-sm uppercase tracking-widest">Board #{idx + 1}</span>
                                             <span className="h-4 w-[1px] bg-white/10"></span>
-                                            <span className="text-amber-400 font-bold tracking-tight">POWER: {Math.round(team.score)}</span>
+                                            <span className="text-amber-400 font-bold tracking-tight">{findingSmeech ? "Smeech" : "Strategy"} score: {Math.round(team.score)}</span>
                                             <span className="h-4 w-[1px] bg-white/10 hidden sm:inline-block"></span>
                                             <span className="text-xs px-2 py-0.5 rounded-md bg-white/5 border border-white/10 text-gray-300 font-mono" title="Total champion slots used / Team size">
                                                 {team.slots}/{searchLevel} Slots
