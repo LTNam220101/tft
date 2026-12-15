@@ -5,6 +5,7 @@ import { useAction, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { getChampionSlotCost, getChampionTraitAmount, getEmblemTraitAmount, getSetLabel } from "../../convex/gameRules";
 import { getImageUrl } from "~/utils";
+import { Button, Page, PageHeader } from "~/ui/primitives";
 import { buildTraitTooltipRows } from "../traitTooltip";
 import { BuilderBoard3D } from "~/arena/BuilderBoard3D";
 import { encodeComp } from "~/rollGame/compParam";
@@ -481,8 +482,8 @@ function StatPanel({
     }, [champ?.key]);
 
     return (
-        <div className="w-56 shrink-0 sticky top-4">
-            <div className="bg-[#16161f] rounded-2xl border border-white/5 p-3 space-y-3">
+        <div className="order-3 min-w-0 shrink-0 lg:order-none lg:w-56">
+            <div className="tf-panel space-y-3 p-3">
                 {/* Header */}
                 <div className="flex items-center gap-2">
                     <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0" style={{ border: `2px solid ${border}` }}>
@@ -1034,24 +1035,11 @@ function BuilderComponent() {
 
     // ── Render ────────────────────────────────────────────────────────────────
     return (
-        <div className="min-h-screen bg-[#0a0a0f] text-gray-100" onDragEnd={endDrag}>
-            <div className="max-w-[1440px] mx-auto p-4 space-y-4">
-
-                {/* Breadcrumb & Actions */}
-                <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-sm">
-                        <Link to="/" className="text-gray-500 hover:text-amber-400 transition-colors">Optimizer</Link>
-                        <span className="text-gray-700">/</span>
-                        <span className="text-gray-300 font-semibold">Team Builder ({setLabel})</span>
-                    </div>
-
-                    <button
-                        onClick={() => setShowAugmentsModal(true)}
-                        className="flex items-center gap-2 px-3 py-1.5 bg-gradient-to-r from-amber-500/20 via-purple-500/20 to-fuchsia-500/20 hover:from-amber-500/30 hover:to-fuchsia-500/30 text-amber-300 rounded-xl border border-amber-500/30 transition shadow-sm hover:shadow cursor-pointer text-xs font-semibold"
-                    >
-                        <span>✨ {setLabel} Augments (Lõi)</span>
-                    </button>
-                </div>
+        <Page wide onDragEnd={endDrag}>
+            <PageHeader eyebrow={`Plan · ${setLabel}`} title="Team Builder"
+                description="Place units, equip items, and compare upgrades or pivots."
+                actions={<Button onClick={() => setShowAugmentsModal(true)}>Browse augments</Button>} />
+            <div className="space-y-4">
                 {isSet19 && (
                     <p className="text-xs text-amber-200/80">
                         Prismatic Tour preview: K/DA counts stars. Collab rotations, Sona's chosen band, Seraphine evolutions and Prismatic quests are not simulated.
@@ -1059,11 +1047,11 @@ function BuilderComponent() {
                 )}
 
                 {/* ── TOP ROW: Traits + Board ─────────────────────────────── */}
-                <div className="flex gap-4 items-start">
+                <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:items-start">
 
                     {/* Traits & AI Critique panel */}
-                    <div className="w-48 shrink-0 sticky top-4 space-y-3">
-                        <div className="bg-[#16161f] rounded-2xl border border-white/5 p-3">
+                    <div className="order-2 grid shrink-0 gap-3 sm:grid-cols-2 lg:order-none lg:block lg:w-48 lg:space-y-3">
+                        <div className="tf-panel p-3">
                             <h2 className="text-[10px] font-bold uppercase tracking-widest text-gray-500 mb-2">Traits</h2>
                             {activeTraits.length === 0
                                 ? <p className="text-xs text-gray-700 italic text-center py-4">Place champions</p>
@@ -1080,7 +1068,7 @@ function BuilderComponent() {
                         </div>
 
                         {/* AI Team Critique Card */}
-                        <div className="bg-[#16161f] rounded-2xl border border-amber-500/25 p-3 space-y-2.5">
+                        <div className="tf-panel space-y-2.5 p-3">
                             <div className="flex items-center justify-between">
                                 <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 flex items-center gap-1">
                                     <span>✨ AI Evaluation</span>
@@ -1137,7 +1125,7 @@ function BuilderComponent() {
 
                     {/* Board — shrinks slightly when stat panel is open */}
                     <div className="min-w-0 space-y-3" style={{ flex: selectedChamp ? "1 1 0" : "1 1 auto" }}>
-                        <div className="bg-[#16161f] rounded-2xl border border-white/5 p-4">
+                        <div className="tf-panel">
                             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                                 <span className="text-xs font-bold uppercase tracking-widest text-gray-500">
                                     Board <span className="text-amber-400 font-mono">{boardCount}</span>
@@ -1318,11 +1306,11 @@ function BuilderComponent() {
                 </div>
 
                 {/* ── BOTTOM ROW: Units + Items ───────────────────────────── */}
-                <div className="flex gap-0 bg-[#16161f] rounded-2xl border border-white/5 overflow-hidden">
+                <div className="tf-panel grid gap-0 overflow-hidden p-0 lg:grid-cols-[minmax(0,55fr)_minmax(0,45fr)]">
 
                     {/* ── Units ── */}
-                    <div className="flex-[55] min-w-0 p-4 border-r border-white/5">
-                        <div className="flex items-center gap-3 mb-3">
+                    <div className="min-w-0 border-b border-white/10 p-4 lg:border-r lg:border-b-0">
+                        <div className="mb-3 flex flex-wrap items-center gap-2">
                             <h2 className="text-sm font-bold text-gray-200">Units</h2>
                             <span className="text-xs text-gray-500">Click or drag to place</span>
                             <div className="ml-auto flex gap-1">
@@ -1393,8 +1381,8 @@ function BuilderComponent() {
                     </div>
 
                     {/* ── Items ── */}
-                    <div className="flex-[45] min-w-0 p-4">
-                        <div className="flex items-center gap-3 mb-3">
+                    <div className="min-w-0 p-4">
+                        <div className="mb-3 flex flex-wrap items-center gap-2">
                             <h2 className="text-sm font-bold text-gray-200">Items</h2>
                             <span className="text-xs text-gray-500">Drag onto a unit</span>
                             <div className="ml-auto flex items-center gap-1">
@@ -1460,6 +1448,6 @@ function BuilderComponent() {
                 isOpen={showAugmentsModal}
                 onClose={() => setShowAugmentsModal(false)}
             />
-        </div>
+        </Page>
     );
 }

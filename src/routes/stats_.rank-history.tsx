@@ -5,7 +5,7 @@ import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
 import { RankHistoryChart } from "~/RankHistoryChart";
-import { StatsSectionNav } from "~/StatsSectionNav";
+import { Page, PageHeader } from "~/ui/primitives";
 import { CmsGoogleAuth } from "~/cmsGoogleAuth";
 import { PLAYER_REGIONS } from "~/playerRegions";
 
@@ -17,7 +17,7 @@ export const Route = createFileRoute("/stats_/rank-history")({
     component: RankHistoryPage,
 });
 
-const PANEL = "space-y-3 rounded-xl border border-white/10 bg-[#16161f] p-3 sm:p-4";
+const PANEL = "tf-panel space-y-3";
 const FIELD = "mt-1 block w-full min-w-0 rounded-lg border border-white/15 bg-[#101018] px-3 py-2 text-base text-gray-100 focus-visible:outline-2 focus-visible:outline-amber-400";
 const BUTTON = "rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-amber-400 disabled:opacity-50";
 const observed = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" });
@@ -27,12 +27,9 @@ function message(cause: unknown, fallback: string) {
 }
 
 function RankHistoryPage() {
-    return <main className="mx-auto max-w-6xl space-y-4 px-3 py-5 text-gray-100 sm:px-5 sm:py-7">
-        <StatsSectionNav active="rank" />
-        <header>
-            <h1 className="text-3xl font-black tracking-tight">Rank &amp; LP History</h1>
-            <p className="mt-1 text-sm text-gray-300">Track ranked TFT standings over time. Only authorized accounts can see this dashboard.</p>
-        </header>
+    return <Page className="space-y-4">
+        <PageHeader eyebrow="Analyze · Rank tracking" title="Rank & LP History"
+            description="Track ranked TFT standings over time. Only authorized accounts can see this dashboard." />
         <ClientOnly fallback={<p role="status" className="text-sm text-gray-300">Checking dashboard access…</p>}>
             <CmsGoogleAuth returnTo="/stats/rank-history" description="Sign in with an authorized Google account to track TFT rank and LP.">
                 {signOut => <RankTracker signOut={signOut} />}
@@ -41,7 +38,7 @@ function RankHistoryPage() {
         <footer className="border-t border-white/10 pt-3 text-xs leading-relaxed text-gray-400">
             Source: <a className="underline hover:text-gray-200" href="https://developer.riotgames.com/api-details/tft-league-v1">Riot TFT League API</a>. History starts when tracking is enabled. Observations are not per-match LP changes.
         </footer>
-    </main>;
+    </Page>;
 }
 
 function RankTracker({ signOut }: { signOut: () => void }) {

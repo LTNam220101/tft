@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Page, PageHeader } from '~/ui/primitives'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
@@ -17,10 +18,10 @@ export const Route = createFileRoute('/economy')({
 })
 
 const DEFAULT_PLAN: EconomyInput = { gold: 32, spend: 10, rounds: 4, target: 50, baseIncome: 5, bonusIncome: 0 }
-const PANEL = 'rounded-2xl border border-white/10 bg-[#16161f] p-4 sm:p-5'
+const PANEL = 'tf-panel'
 const LEVELS = Array.from({ length: MAX_LEVEL - MIN_LEVEL + 1 }, (_, index) => MIN_LEVEL + index)
 const MODES = [{ id: 'gold', label: 'Gold forecast' }, { id: 'level', label: 'Level timing' }] as const
-const FIELD = 'mt-1 block w-full min-w-0 rounded-lg border border-white/15 bg-[#101019] px-2.5 py-2 text-base text-white focus-visible:outline-2 focus-visible:outline-amber-400'
+const FIELD = 'tf-input mt-1 block min-w-0 text-base'
 
 function NumberField({ label, value, min = 0, max, onChange }: {
     label: string; value: number; min?: number; max: number; onChange: (value: number) => void
@@ -46,15 +47,11 @@ function EconomyPage() {
     const update = (field: keyof EconomyInput, value: number) => setInput(previous => field === 'gold'
         ? { ...previous, gold: value, spend: Math.min(previous.spend, value) }
         : { ...previous, [field]: value })
-    return <main className="mx-auto max-w-5xl space-y-5 px-4 py-8 text-gray-100 sm:px-6">
-        <header>
-            <p className="text-xs font-bold uppercase tracking-widest text-amber-400">Round planner</p>
-            <h1 className="mt-1 text-3xl font-black">TFT Economy Planner</h1>
-            <p className="mt-2 text-sm text-gray-300">{DESCRIPTION}</p>
-        </header>
-        <div role="group" aria-label="Economy tools" className="inline-flex gap-1 rounded-lg border border-white/15 bg-[#16161f] p-1">
+    return <Page className="space-y-5">
+        <PageHeader eyebrow="Calculate · Round planner" title="TFT Economy Planner" description={DESCRIPTION} />
+        <div role="group" aria-label="Economy tools" className="tf-segment max-w-sm">
             {MODES.map(({ id, label }) => <button key={id} type="button" aria-pressed={mode === id} onClick={() => setMode(id)}
-                className="rounded-md px-3 py-1.5 text-sm font-semibold text-gray-300 hover:bg-white/10 aria-pressed:bg-amber-400 aria-pressed:text-gray-950">{label}</button>)}
+                className="tf-segment-item">{label}</button>)}
         </div>
         <div className="grid items-start gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
             <section aria-labelledby="economy-inputs" className={PANEL}>
@@ -110,7 +107,7 @@ function EconomyPage() {
             </section>}
         </div>
         <p className="text-xs leading-relaxed text-gray-400">Standard interest: 1g per 10g held before payout, capped at 5g. The forecast assumes no further spending, sales, or changes in round income. Special effects that change interest are not modeled.</p>
-    </main>
+    </Page>
 }
 
 function LevelTiming({ active, economy }: { active: boolean; economy: EconomyInput }) {

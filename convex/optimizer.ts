@@ -16,6 +16,7 @@ import {
   recordScore,
   scoreCoreTraitContribution,
   scoreEmblemPriorities,
+  set19HighCostUnitPenalty,
   setSpecificTeamScoreDelta,
 } from './optimizerSetBonuses'
 import { fitSet19Emblems, keepDiverseBoards, scoreSet19Traits } from './optimizerSet19'
@@ -597,8 +598,7 @@ function calculateTeamScoreFromCounts(
     const cost = c.cost ?? 0
     rosterCost += isSet19 ? Math.min(4, Math.max(1, cost - 1)) : cost
     if (isSet19) starBonus += 3 * ((championStars[c.key ?? ''] ?? 1) - 1)
-    const penalty = highCostUnitPenalty(c, targetTeamSize)
-    tierPenalty += isSet19 ? Math.ceil(penalty / 4) : penalty
+    tierPenalty += isSet19 ? set19HighCostUnitPenalty(c, targetTeamSize) : highCostUnitPenalty(c, targetTeamSize)
   }
   totalScore += rosterCost + starBonus + tierPenalty
   if (breakdown) {

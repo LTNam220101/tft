@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
+import { Page, PageHeader } from '~/ui/primitives'
 import { createFileRoute } from '@tanstack/react-router'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
@@ -30,11 +31,10 @@ const datasets = [
 ] as const
 const levels = Array.from({ length: 10 }, (_, index) => index + 1)
 
-const panel = 'rounded-xl border border-white/10 bg-[#16161f] p-4 sm:p-5'
-const input = 'w-full rounded-lg border border-white/15 bg-[#101018] px-3 py-2 text-sm text-gray-100 placeholder:text-gray-500 focus:border-amber-400 focus:outline-none'
-const button = 'rounded-lg px-3 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40'
-const secondaryButton = `${button} border border-white/15 text-gray-200 hover:bg-white/10`
-const primaryButton = `${button} bg-amber-400 text-gray-950 hover:bg-amber-300`
+const panel = 'tf-panel'
+const input = 'tf-input text-sm'
+const secondaryButton = 'tf-button'
+const primaryButton = 'tf-button tf-button--primary'
 
 function errorMessage(error: unknown, fallback: string) {
     return error instanceof ConvexError && typeof error.data === 'string' ? error.data : fallback
@@ -43,18 +43,15 @@ function errorMessage(error: unknown, fallback: string) {
 function CmsPage() {
     const activeSet = useQuery(api.sets.getActive, {})
     return (
-        <main className="mx-auto max-w-6xl space-y-5 px-4 py-8 text-gray-100 sm:py-10">
-            <header>
-                {activeSet && <p className="text-xs font-bold uppercase tracking-widest text-amber-400">{getSetLabel(activeSet.setKey)}</p>}
-                <h1 className="mt-1 text-3xl font-bold">Content CMS</h1>
-                <p className="mt-2 text-sm text-gray-400">Review and edit the guides for the active set.</p>
-            </header>
+        <Page className="space-y-5">
+            <PageHeader eyebrow={activeSet ? `Administration · ${getSetLabel(activeSet.setKey)}` : "Administration"} title="Content CMS"
+                description="Review and edit the guides for the active set." />
             {activeSet === undefined ? <p role="status">Loading the active set…</p> : activeSet === null ? (
                 <p role="alert" className="text-red-300">No active set is configured.</p>
             ) : <CmsGoogleAuth key={activeSet.setKey}>
                 {(signOut) => <CmsSession setKey={activeSet.setKey} signOut={signOut} />}
             </CmsGoogleAuth>}
-        </main>
+        </Page>
     )
 }
 
@@ -191,7 +188,7 @@ function Workspace({ setKey, builds }: { setKey: string; builds: Array<ContentEn
                                 {entries.map(entry => (
                                     <li key={entry.key}>
                                         <button type="button" aria-pressed={target?.key === entry.key} disabled={saving}
-                                            className={`${button} w-full border text-left ${target?.key === entry.key ? 'border-amber-400/60 bg-amber-400/10' : 'border-transparent hover:bg-white/5'}`}
+                                            className={`tf-button block w-full text-left ${target?.key === entry.key ? 'border-amber-400/60 bg-amber-400/10' : 'border-transparent bg-transparent'}`}
                                             onClick={() => {
                                                 if (target?.key === entry.key) return
                                                 setTarget({ key: entry.key, original: entry })

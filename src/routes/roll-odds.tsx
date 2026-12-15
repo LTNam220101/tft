@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { Page, PageHeader } from "~/ui/primitives";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
@@ -36,9 +37,9 @@ export const Route = createFileRoute("/roll-odds")({
     component: RollOddsPage,
 });
 
-const INPUT = "mt-1 block w-full min-w-0 rounded-lg border border-white/15 bg-[#101019] px-2.5 py-2 text-base text-white disabled:opacity-50";
-const PANEL = "rounded-2xl border border-white/10 bg-[#16161f] p-4 sm:p-5";
-const SECONDARY = "rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-gray-200 enabled:hover:bg-white/10 disabled:opacity-40";
+const INPUT = "tf-input mt-1 block min-w-0 text-base disabled:opacity-50";
+const PANEL = "tf-panel";
+const SECONDARY = "tf-button";
 const ROW_ACTION = "min-h-8 min-w-8 rounded-md border border-white/15 px-1.5 text-xs font-semibold enabled:hover:bg-white/10 disabled:opacity-30";
 const TIERS = [1, 2, 3, 4, 5] as const;
 const tierName = (tier: number) => tier === 5 ? "Legendary" : `${tier}-cost`;
@@ -158,12 +159,9 @@ function RollOddsPage() {
     const activeSet = useQuery(api.sets.getActive);
     const { comp, gold, level, xp } = Route.useSearch();
     return (
-        <main className="mx-auto max-w-4xl px-4 py-8 text-gray-100 sm:px-6">
-            <header className="mb-5">
-                <p className="text-xs font-bold uppercase tracking-widest text-amber-400">Pre-game planner</p>
-                <h1 className="mt-1 text-3xl font-black">TFT Roll Odds</h1>
-                <p className="mt-2 text-sm text-gray-400">{DESCRIPTION} Enter your shop and lobby state manually.</p>
-            </header>
+        <Page>
+            <PageHeader eyebrow="Calculate · Shop odds" title="TFT Roll Odds"
+                description={`${DESCRIPTION} Enter your shop and lobby state manually.`} />
             {activeSet === undefined ? <p className="text-sm text-gray-400">Loading active set…</p>
                 : activeSet ? <SetCalculator key={JSON.stringify([activeSet.setKey, comp, gold, level, xp])} setKey={activeSet.setKey} seed={{ comp, gold, level, xp }} />
                 : <p className="text-sm text-gray-400">No active set configured.</p>}
@@ -172,7 +170,7 @@ function RollOddsPage() {
                 <Link to="/roll" className="hover:text-amber-200">Comp Roll Simulator</Link>
                 <Link to="/economy" className="hover:text-amber-200">Economy Planner</Link>
             </nav>
-        </main>
+        </Page>
     );
 }
 

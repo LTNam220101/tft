@@ -1,6 +1,5 @@
 import {
   HeadContent,
-  Link,
   Outlet,
   Scripts,
   createRootRouteWithContext,
@@ -10,10 +9,8 @@ import type { QueryClient } from '@tanstack/react-query'
 import appCss from '~/styles/app.css?url'
 import hextechOverlayCss from '~/hextechOverlay/hextechOverlay.css?url'
 import { SpeedInsights } from '@vercel/speed-insights/react';
-import {
-  HeaderHextechButton,
-  HextechOverlayProvider,
-} from '~/hextechOverlay/HextechOverlaySystem';
+import { HextechOverlayProvider } from '~/hextechOverlay/HextechOverlaySystem'
+import { WorkspaceHeader } from '~/ui/WorkspaceHeader'
 
 const SITE_URL = 'https://tflext.gnoulman.com'
 const SITE_NAME = 'T-Flex-T'
@@ -109,77 +106,6 @@ function RootComponent() {
   )
 }
 
-function NavHeader() {
-  return (
-    <header className="sticky top-0 z-50 border-b border-white/5 bg-[#07070c]/95 backdrop-blur-sm">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 lg:flex-nowrap">
-        <Link to="/" className="text-xl font-black tracking-tight text-amber-400 shrink-0">
-          T-Flex-T
-        </Link>
-        <nav className="order-last flex basis-full flex-wrap items-center lg:order-none lg:ml-4 lg:basis-auto lg:flex-nowrap lg:gap-1">
-          <Link
-            to="/"
-            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Optimizer
-          </Link>
-          <Link
-            to="/builder"
-            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Builder
-          </Link>
-          <Link
-            to="/items"
-            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Items
-          </Link>
-          <Link
-            to="/guides"
-            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Guides
-          </Link>
-          <Link
-            to="/roll"
-            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Roll
-          </Link>
-          <Link
-            to="/roll-odds"
-            className="whitespace-nowrap px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Roll Odds
-          </Link>
-          <Link
-            to="/economy"
-            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Economy
-          </Link>
-          <Link
-            to="/stats"
-            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Stats
-          </Link>
-          <Link
-            to="/arcade"
-            className="px-3 py-1 rounded-lg text-sm font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all [&.active]:text-amber-400 [&.active]:bg-amber-500/10"
-          >
-            Arcade 3D
-          </Link>
-        </nav>
-        <div className="ml-auto flex items-center gap-3">
-          <HeaderHextechButton />
-        </div>
-      </div>
-    </header>
-  );
-}
-
 function RootDocument({ children }: { children: React.ReactNode }) {
   return (
     <html>
@@ -188,12 +114,12 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       </head>
       <body>
         <HextechOverlayProvider>
-          <NavHeader />
+          <WorkspaceHeader />
           {children}
         </HextechOverlayProvider>
         <Scripts />
+        <SpeedInsights />
       </body>
-      <SpeedInsights />
     </html>
   )
 }

@@ -51,17 +51,23 @@ export function scoreEmblemPriorities(
     return score
 }
 
-/** Penalize expensive shop units on early boards, not champions obtainable by an eligible unlock quest. */
-export function highCostUnitPenalty(champion: {
+type ShopChampion = {
     cost?: number;
     unlock?: { level?: number; conditions: ReadonlyArray<string> };
-}, teamLevel: number): number {
+};
+
+/** Penalize expensive shop units on early boards, not champions obtainable by an eligible unlock quest. */
+export function highCostUnitPenalty(champion: ShopChampion, teamLevel: number): number {
     const { cost = 0, unlock } = champion;
     const penalty = teamLevel === 7 ? (cost >= 5 ? -50 : cost === 4 ? -16 : 0)
         : teamLevel === 8 && cost >= 5 ? -25 : 0;
     if (penalty && (cost === 4 || cost === 5) &&
         unlock?.conditions.length && (unlock.level ?? 0) <= teamLevel) return 0;
     return penalty;
+}
+
+export function set19HighCostUnitPenalty(champion: ShopChampion, teamLevel: number): number {
+    return Math.ceil(highCostUnitPenalty(champion, teamLevel) / 4);
 }
 
 /** Generic trait synergy score (same rules as `calculateTeamScoreFromCounts` main loop). */

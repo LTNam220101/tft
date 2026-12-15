@@ -7,7 +7,7 @@ import { api } from "../../convex/_generated/api";
 import type { MatchEntry, MatchParticipant, PlayerAnalysisResult } from "../../convex/riot";
 import type { MatchFilters, MatchSummary, UsageRow } from "~/playerStats";
 import { PlayerLookup } from "~/PlayerLookup";
-import { StatsSectionNav } from "~/StatsSectionNav";
+import { Page } from "~/ui/primitives";
 import { PLAYER_REGIONS } from "~/playerRegions";
 import { RANKED_QUEUE, catalogLabel, filterMatches, mergeMatchPages, metadataValue, queueLabel, setLabel, summarizeMatches } from "~/playerStats";
 import { getImageUrl, getSummonerIconUrl } from "~/utils";
@@ -495,9 +495,7 @@ function PlayerComponent() {
     const { name, tag } = Route.useParams();
     const { platform } = Route.useSearch();
     return (
-        <main className="min-h-screen bg-[#0a0a0f] px-3 py-6 text-gray-100 sm:px-4">
-            <div className="mx-auto max-w-6xl space-y-3">
-                <StatsSectionNav active="players" />
+        <Page className="space-y-3">
                 <PlayerLookup key={platform} initialPlatform={platform} />
                 <ClientOnly fallback={<ProfileLoading name={name} tag={tag} />}>
                     <ProfileDashboard key={JSON.stringify([name, tag, platform])} name={name} tag={tag} platform={platform} />
@@ -505,7 +503,6 @@ function PlayerComponent() {
                 <p className="px-1 text-xs leading-relaxed text-gray-400">
                     Sources: <a href="https://developer.riotgames.com/apis#tft-match-v1" className="underline hover:text-gray-200">Riot’s TFT Match API</a> and set catalogs from <a href="https://www.communitydragon.org/" className="underline hover:text-gray-200">CommunityDragon</a>. Catalog entries may be missing for older sets; game patch is the version Riot reported. These are final boards, not turn-by-turn or augment histories, and the sample is not a lifetime record.
                 </p>
-            </div>
-        </main>
+        </Page>
     );
 }

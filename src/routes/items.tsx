@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { Page, PageHeader } from '~/ui/primitives'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
@@ -35,15 +36,12 @@ function ItemIcon({ path, className }: { path?: string; className: string }) {
 function ItemsPage() {
     const items = useQuery(api.queries.getItems, {})
     return (
-        <main className="mx-auto max-w-6xl px-4 py-8 text-gray-100 sm:py-10">
-            <header className="mb-7">
-                {items?.[0] && <p className="text-xs font-bold uppercase tracking-widest text-amber-400">{getSetLabel(items[0].setKey)}</p>}
-                <h1 className="mt-1 text-3xl font-black tracking-tight sm:text-4xl">Item Planner</h1>
-                <p className="mt-2 text-sm text-gray-300">Add the components you have. See what you can craft now or what’s one component away.</p>
-            </header>
+        <Page>
+            <PageHeader eyebrow={items?.[0] ? `Plan · ${getSetLabel(items[0].setKey)}` : "Plan"} title="Item Planner"
+                description="Add the components you have to see what you can craft now or what’s one component away." />
             {items === undefined ? <p role="status" className="text-sm text-gray-400">Loading item recipes…</p> :
                 <Planner key={items[0]?.setKey} items={items} />}
-        </main>
+        </Page>
     )
 }
 
@@ -69,7 +67,7 @@ function Planner({ items }: { items: ReadonlyArray<Doc<'items'>> }) {
 
     return (
         <div className="grid items-start gap-5 lg:grid-cols-[19rem_minmax(0,1fr)]">
-            <section aria-labelledby="inventory-heading" className="rounded-2xl border border-white/10 bg-[#16161f] p-4 lg:sticky lg:top-20">
+            <section aria-labelledby="inventory-heading" className="tf-panel lg:sticky lg:top-[var(--tf-sticky-top)]">
                 <div className="mb-3 flex items-baseline justify-between gap-2">
                     <h2 id="inventory-heading" className="font-bold">Your components</h2>
                     <button type="button" disabled={!plan.inventory.size && !plan.crafted.length} onClick={() => setPlan(emptyPlan())}
@@ -108,7 +106,7 @@ function Planner({ items }: { items: ReadonlyArray<Doc<'items'>> }) {
             </section>
 
             <section aria-labelledby="recipes-heading" className="min-w-0">
-                <div className="mb-3 rounded-2xl border border-white/10 bg-[#16161f] p-4">
+                <div className="tf-panel mb-3">
                     <div className="mb-3 flex flex-wrap items-baseline justify-between gap-1">
                         <h2 id="recipes-heading" className="font-bold">Recipes</h2>
                         <p aria-live="polite" className="text-xs tabular-nums text-gray-300">{craftable} craftable · {oneAway} one away</p>
@@ -126,7 +124,7 @@ function Planner({ items }: { items: ReadonlyArray<Doc<'items'>> }) {
                 {visible.length === 0 ? <p className="rounded-xl border border-dashed border-white/15 p-5 text-sm text-gray-300">
                     {term ? 'No recipes match this search and filter.' : filter === 'ready' ? 'No craftable items yet. Add more components to your inventory.' : 'No recipe is exactly one component away.'}
                 </p> : <ul className="grid gap-2 md:grid-cols-2">
-                    {visible.map(({ recipe, missing }) => <li key={recipe.item._id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-white/10 bg-[#16161f] p-3">
+                    {visible.map(({ recipe, missing }) => <li key={recipe.item._id} className="tf-panel flex flex-col gap-2 p-3">
                         <div className="flex items-center gap-2.5">
                             <ItemIcon path={recipe.item.iconPath} className="size-9" />
                             <h3 className="text-sm font-bold">{recipe.item.name}</h3>
