@@ -1,19 +1,21 @@
-import { getChampionSlotCost, getChampionTraitAmount } from './gameRules.ts'
+import { getChampionSlotCost, getChampionTraitAmount, getEmblemTraitAmount, getTraitLadderDefaultStar } from './gameRules.ts'
+import type { ChampionStar } from './gameRules.ts'
 import { set19HighCostUnitPenalty } from './optimizerSetBonuses.ts'
 
 export type LadderChampion = {
   key: string
   cost: number
+  star?: ChampionStar
   traits?: ReadonlyArray<{ id: string; amount?: number }>
   unlock?: { level?: number; conditions: ReadonlyArray<string> }
 }
-export type LadderTrait = { key: string; name: string; minimum: number }
+export type LadderTrait = { key: string; name: string; minimum: number; breakpoints?: ReadonlyArray<number> }
 export type LadderStage = {
   level: number
   units: Array<string>
   added: Array<string>
   removed: Array<string>
-  activeTraits: Array<LadderTrait>
+  activeTraits: Array<{ key: string; name: string; count: number; breakpoint: number }>
   gainedTraits: Array<string>
   lostTraits: Array<string>
   emblemHolder: string | null
@@ -28,13 +30,14 @@ type State = {
   penalty: number
   anchorCount: number
   emblemHolder: string | null
+  emblemAmount: number
   active: number
   progress: number
 }
 type Unit = {
   key: string; bit: bigint; cost: number; slots: number; minLevel: number
   unlock?: LadderChampion['unlock']
-  traits: Array<[number, number]>; canHold: boolean; anchor: boolean
+  traits: Array<[number, number]>; emblemAmount: number; anchor: boolean
 }
 
 const WIDTH = 80
@@ -56,21 +59,24 @@ export function planTraitLadder(
   const emblemIndex = traitIndex.get(emblemTrait)
   if (emblemIndex === undefined) return []
   const emblemMinimum = traits[emblemIndex].minimum
-  const units: Array<Unit> = champions.slice().sort((a, b) => a.key.localeCompare(b.key)).map((champion, i) => ({
-    key: champion.key,
-    bit: 1n << BigInt(i),
-    cost: champion.cost,
-    slots: getChampionSlotCost(champion),
-    unlock: champion.unlock,
-    minLevel: champion.unlock?.conditions.length ? champion.unlock.level ?? 4
-      : Math.max(MIN_PLANNED_SHOP_LEVEL[champion.cost], champion.unlock?.level ?? 0),
-    traits: (champion.traits ?? []).flatMap(trait => {
-      const index = traitIndex.get(trait.id)
-      return index === undefined ? [] : [[index, getChampionTraitAmount(champion, trait)] as [number, number]]
-    }),
-    canHold: !champion.traits?.some(trait => trait.id === emblemTrait),
-    anchor: wanted.has(champion.key),
-  }))
+  const units: Array<Unit> = champions.slice().sort((a, b) => a.key.localeCompare(b.key)).map((champion, i) => {
+    const star = champion.star ?? getTraitLadderDefaultStar(champion)
+    return {
+      key: champion.key,
+      bit: 1n << BigInt(i),
+      cost: champion.cost,
+      slots: getChampionSlotCost(champion),
+      unlock: champion.unlock,
+      minLevel: champion.unlock?.conditions.length ? champion.unlock.level ?? 4
+        : Math.max(MIN_PLANNED_SHOP_LEVEL[champion.cost], champion.unlock?.level ?? 0),
+      traits: (champion.traits ?? []).flatMap(trait => {
+        const index = traitIndex.get(trait.id)
+        return index === undefined ? [] : [[index, getChampionTraitAmount(champion, trait, star)] as [number, number]]
+      }),
+      emblemAmount: champion.traits?.some(trait => trait.id === emblemTrait) ? 0 : getEmblemTraitAmount(emblemTrait, star),
+      anchor: wanted.has(champion.key),
+    }
+  })
   const anchors = units.filter(unit => unit.anchor)
   if (anchors.length !== wanted.size || anchors.some(unit => unit.minLevel > finalLevel) ||
       anchors.reduce((sum, unit) => sum + unit.slots, 0) > finalLevel) return []
@@ -89,12 +95,16 @@ export function planTraitLadder(
       counts[index] += amount
     }
     for (const [index, amount] of unit.traits) countTrait(index, amount, traits[index].minimum)
-    const emblemHolder = board.emblemHolder ?? (unit.canHold ? unit.key : null)
-    if (!board.emblemHolder && emblemHolder) countTrait(emblemIndex!, 1, emblemMinimum)
+    let { emblemHolder, emblemAmount } = board
+    if (unit.emblemAmount > emblemAmount) {
+      countTrait(emblemIndex!, unit.emblemAmount - emblemAmount, emblemMinimum)
+      emblemHolder = unit.key
+      emblemAmount = unit.emblemAmount
+    }
     return {
       mask: board.mask | unit.bit, members: [...board.members, unit], counts,
       gold: board.gold + unit.cost, penalty: board.penalty + penalty,
-      anchorCount: board.anchorCount + Number(unit.anchor), emblemHolder, active, progress,
+      anchorCount: board.anchorCount + Number(unit.anchor), emblemHolder, emblemAmount, active, progress,
     }
   }
 
@@ -103,7 +113,7 @@ export function planTraitLadder(
     const penalties = new Map(pool.map(unit => [unit, set19HighCostUnitPenalty(unit, level)]))
     const availableAnchors = anchors.filter(unit => unit.minLevel <= level)
     let usedSlots = availableAnchors.reduce((sum, unit) => sum + unit.slots, 0)
-    let initial: State = { mask: 0n, members: [], counts: new Uint8Array(traits.length), gold: 0, penalty: 0, anchorCount: 0, emblemHolder: null, active: 0, progress: 0 }
+    let initial: State = { mask: 0n, members: [], counts: new Uint8Array(traits.length), gold: 0, penalty: 0, anchorCount: 0, emblemHolder: null, emblemAmount: 0, active: 0, progress: 0 }
     if (usedSlots <= level) for (const unit of availableAnchors) initial = extend(initial, unit, penalties.get(unit)!)
     else usedSlots = 0
     const buckets = Array.from({ length: level + 1 }, () => new Map<bigint, State>())
@@ -185,8 +195,8 @@ export function planTraitLadder(
     }
     return { stages: boards.map((board, i) => {
       const previous = i > 0 ? boards[i - 1] : undefined
-      // Keep the same emblem holder when possible; all holders contribute one copy at 1★.
-      const keptHolder = board.members.find(unit => unit.key === previous?.emblemHolder)
+      // Keep the old holder only if it still gives the strongest contribution.
+      const keptHolder = board.members.find(unit => unit.key === previous?.emblemHolder && unit.emblemAmount === board.emblemAmount)
       if (keptHolder) board = { ...board, emblemHolder: keptHolder.key }
       boards[i] = board
       const activeTraits = traits.filter((trait, j) => board.counts[j] >= trait.minimum)
@@ -195,7 +205,12 @@ export function planTraitLadder(
         units: board.members.map(unit => unit.key),
         added: board.members.filter(unit => !previous || !(previous.mask & unit.bit)).map(unit => unit.key),
         removed: previous?.members.filter(unit => !(board.mask & unit.bit)).map(unit => unit.key) ?? [],
-        activeTraits,
+        activeTraits: activeTraits.map(trait => {
+          const count = board.counts[traitIndex.get(trait.key)!]
+          let breakpoint = trait.minimum
+          for (const minimum of trait.breakpoints ?? []) if (count >= minimum && minimum > breakpoint) breakpoint = minimum
+          return { key: trait.key, name: trait.name, count, breakpoint }
+        }),
         gainedTraits: activeTraits.filter(trait => !previous || previous.counts[traitIndex.get(trait.key)!] < trait.minimum).map(trait => trait.name),
         lostTraits: previous ? traits.filter((trait, j) => previous.counts[j] >= trait.minimum && board.counts[j] < trait.minimum).map(trait => trait.name) : [],
         emblemHolder: board.emblemHolder,

@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { useQuery } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import type { Doc } from '../../convex/_generated/dataModel'
-import type { EmblemPriority } from '../../convex/gameRules'
+import type { ChampionStar, EmblemPriority } from '../../convex/gameRules'
 import { getImageUrl } from '~/utils'
 
 export type SelectedEmblem = { copies: number; priority: EmblemPriority }
@@ -28,7 +28,18 @@ export function UnlockBadge() {
   return <span aria-hidden="true" className="pointer-events-none absolute bottom-1 right-1 z-[2] rounded bg-gray-950/90 px-1 text-[10px] leading-none text-white ring-1 ring-white/20">🔒</span>
 }
 
-export function TeamInputs({ heading = 'Team inputs', setKey, locked, champions, emblems, emblem, include, exclude, collabs, collabKey, setCollab, disableInclude }: {
+/** Non-included units use the tool's defaults rather than a saved override. */
+export function getIncludedStars(champions: ReadonlyArray<Doc<'champions'>>, ids: ReadonlyArray<string>, planned: Readonly<Record<string, ChampionStar>>) {
+  const stars: Record<string, ChampionStar> = {}
+  for (const { _id, key } of champions) {
+    if (!key) continue
+    const star = planned[key]
+    if (Object.hasOwn(planned, key) && ids.includes(_id)) stars[key] = star
+  }
+  return stars
+}
+
+export function TeamInputs({ heading = 'Team inputs', setKey, locked, champions, emblems, emblem, include, exclude, collabs, collabKey, setCollab, disableInclude, starPlanning }: {
   heading?: string
   setKey?: string
   locked: boolean
@@ -41,6 +52,12 @@ export function TeamInputs({ heading = 'Team inputs', setKey, locked, champions,
   collabKey?: string
   setCollab?: (key: string) => void
   disableInclude?: (champion: Doc<'champions'>) => boolean
+  starPlanning?: {
+    stars: Readonly<Partial<Record<string, ChampionStar>>>
+    set: (key: string, star: ChampionStar) => void
+    defaultStar?: (champion: Doc<'champions'>) => ChampionStar
+    hint?: string
+  }
 }) {
   const id = useId()
   const [tab, setTab] = useState<Tab>('emblems')
@@ -148,6 +165,22 @@ export function TeamInputs({ heading = 'Team inputs', setKey, locked, champions,
           <span aria-live="polite" className="text-gray-300">{summary[active]}</span>
           <button type="button" disabled={locked || !count[active]} onClick={clear} className="text-amber-300 underline disabled:text-gray-500 disabled:no-underline">Clear selection</button>
         </div>
+        {active === 'include' && starPlanning && include.ids.length > 0 && <fieldset className="space-y-1.5 rounded-lg border border-white/10 px-2.5 pb-2">
+          <legend className="px-1 text-xs font-bold text-gray-100">Champion stars</legend>
+          <p className="text-xs text-gray-400">{starPlanning.hint ?? 'K/DA counts stars, including on the holder of a K/DA Emblem. Unset units are 1★.'}</p>
+          {champions.flatMap(champion => {
+            const key = champion.key
+            if (!key || !include.ids.includes(champion._id)) return []
+            const name = champion.name ?? key
+            return <label key={key} className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate">{name}</span>
+              <select aria-label={`${name} star level`} className="tf-input w-auto min-h-8" disabled={locked}
+                value={starPlanning.stars[key] ?? starPlanning.defaultStar?.(champion) ?? 1} onChange={event => starPlanning.set(key, Number(event.currentTarget.value) as ChampionStar)}>
+                <option value={1}>1★</option><option value={2}>2★</option><option value={3}>3★</option>
+              </select>
+            </label>
+          })}
+        </fieldset>}
         {active === 'emblems' && emblem.setPriority && emblem.selected.size > 0 && <fieldset className="space-y-1.5 rounded-lg border border-white/10 px-2.5 pb-2">
           <legend className="px-1 text-xs font-bold text-gray-100">Emblem priority</legend>
           <p className="text-xs text-gray-400">Set one or more to High or Focus to favor their trait breakpoints.</p>

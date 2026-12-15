@@ -317,6 +317,7 @@ export const suggestTeams = action({
           ...champ,
           role: getChampionRole(champ),
           slotCost: getChampionSlotCost(champ),
+          star: championStars[champ.key ?? ''] ?? 1,
         })),
         score,
         balance,

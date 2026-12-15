@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { planTraitLadder } from '../convex/traitLadderSolver.ts'
+import { KDA_TRAIT_ID } from '../convex/gameRules.ts'
 
 const unit = (key, traits, cost = 1, unlock) => ({ key, cost, traits: traits.map(id => ({ id })), unlock })
 const trait = (key, minimum, name = key) => ({ key, minimum, name })
@@ -62,6 +63,31 @@ test('uses eligible quest unlocks despite expensive gold tiers, but still penali
   assert.ok(!four.units.includes('Quest 4') && five.units.includes('Quest 4'))
   assert.ok(!six.units.includes('Pyke') && seven.units.includes('Pyke'))
   assert.ok(!seven.units.includes('Shop 5') && eight.units.includes('Shop 5'))
+})
+
+test('two native K/DA units activate breakpoints by total stars, not body count', () => {
+  const traits = [trait('emblem', 1), { ...trait(KDA_TRAIT_ID, 3), breakpoints: [3, 5, 7] }]
+  const fillers = Array.from({ length: 6 }, (_, i) => unit(`Filler ${i}`, ['emblem']))
+  for (const [a, b, breakpoint] of [[undefined, undefined, 3], [1, 1, undefined], [undefined, 1, 3], [3, 2, 5]]) {
+    const roster = [...fillers, { ...unit('A', [KDA_TRAIT_ID]), star: a }, { ...unit('B', [KDA_TRAIT_ID]), star: b }]
+    const [{ stages: [board] }] = planTraitLadder(roster, traits, 'emblem', new Set(['A', 'B']), 7, 7)
+    const kda = board.activeTraits.find(active => active.key === KDA_TRAIT_ID)
+    assert.equal(kda?.breakpoint, breakpoint)
+    if (kda) assert.equal(kda.count, (a ?? 2) + (b ?? 2))
+  }
+})
+
+test('moves K/DA Emblem when a stronger holder becomes available without counting both holders', () => {
+  const traits = [{ ...trait(KDA_TRAIT_ID, 3), breakpoints: [3, 5] }]
+  const fillers = Array.from({ length: 6 }, (_, i) => unit(`Filler ${i}`, []))
+  const roster = [...fillers, { ...unit('Native', [KDA_TRAIT_ID]), star: 2 },
+    { ...unit('Upgrade', [], 4), star: 3 }]
+  const [{ stages: [six, seven] }] = planTraitLadder(roster, traits, KDA_TRAIT_ID, new Set(['Native', 'Upgrade']), 6, 7)
+  assert.notEqual(six.emblemHolder, 'Native')
+  assert.equal(six.activeTraits[0].breakpoint, 3)
+  assert.equal(seven.emblemHolder, 'Upgrade')
+  assert.equal(seven.activeTraits[0].count, 5)
+  assert.equal(seven.activeTraits[0].breakpoint, 5)
 })
 
 test('keeps a shared emblem holder and chooses fewer moves when boards activate the same number of traits', () => {

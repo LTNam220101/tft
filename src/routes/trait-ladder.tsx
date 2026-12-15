@@ -5,9 +5,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../convex/_generated/api'
 import type { Doc } from '../../convex/_generated/dataModel'
 import type { LadderPlan, LadderStage } from '../../convex/traitLadderSolver'
-import { getChampionSlotCost } from '../../convex/gameRules'
+import { KDA_TRAIT_ID, getChampionSlotCost, getTraitLadderDefaultStar } from '../../convex/gameRules'
+import type { ChampionStar } from '../../convex/gameRules'
 import { Button, Notice, Page, PageHeader, Panel } from '~/ui/primitives'
-import { TeamInputs } from '~/ui/TeamInputs'
+import { TeamInputs, getIncludedStars } from '~/ui/TeamInputs'
 import type { SelectedEmblem } from '~/ui/TeamInputs'
 import { getImageUrl } from '~/utils'
 
@@ -27,7 +28,7 @@ function TraitLadderPage() {
   </Page>
 }
 
-type Settings = { emblem: string; champions: Array<string>; excluded: Array<string>; start: number; target: number; collab: string }
+type Settings = { emblem: string; champions: Array<string>; excluded: Array<string>; start: number; target: number; collab: string; stars: Record<string, ChampionStar> }
 const LEVELS = [4, 5, 6, 7, 8, 9, 10]
 type Catalog = ReadonlyMap<string, Doc<'champions'>>
 
@@ -37,7 +38,7 @@ function Planner() {
   const traits = useQuery(api.queries.getTraits, {})
   const collabs = useQuery(api.content.list, { kind: 'collab' })
   const suggest = useAction(api.traitLadder.suggest)
-  const [settings, setSettings] = useState<Settings>({ emblem: '', champions: [], excluded: [], start: 4, target: 9, collab: '' })
+  const [settings, setSettings] = useState<Settings>({ emblem: '', champions: [], excluded: [], start: 4, target: 9, collab: '', stars: {} })
   const [results, setResults] = useState<Array<LadderPlan> | null>(null)
   const [open, setOpen] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
@@ -58,6 +59,7 @@ function Planner() {
   const selectable = units?.filter(unit => unit.key && (!unit.isLocked || unit.unlock)) ?? []
   const byId = new Map(selectable.map(unit => [unit._id as string, unit]))
   const usedSlots = settings.champions.reduce((sum, id) => sum + getChampionSlotCost(byId.get(id)), 0)
+  const championStars = getIncludedStars(selectable, settings.champions, settings.stars)
   const selectedEmblems = new Map<string, SelectedEmblem>()
   if (settings.emblem) selectedEmblems.set(settings.emblem, { copies: 1, priority: 1 })
   const activePlan = open === null ? null : results?.[open]
@@ -86,6 +88,7 @@ function Planner() {
       const keys = (ids: Array<string>) => ids.flatMap(id => byId.get(id)?.key ?? [])
       setResults(await suggest({ emblemKey: settings.emblem, championKeys: keys(settings.champions),
         excludedChampionKeys: keys(settings.excluded),
+        championStars,
         startLevel: settings.start, targetLevel: settings.target, collabPresetKey: settings.collab || undefined }))
     } catch (cause) {
       setError(cause instanceof ConvexError && typeof cause.data === 'string' ? cause.data : 'Could not generate boards. Try again.')
@@ -120,7 +123,9 @@ function Planner() {
             exclude={{ ids: settings.excluded, toggle: id => toggleChampion(id, 'excluded'),
               summary: `${settings.excluded.length} excluded`, clear: () => update({ excluded: [] }) }}
             collabs={collabs} collabKey={settings.collab} setCollab={key => update({ collab: key })}
-            disableInclude={champ => usedSlots + getChampionSlotCost(champ) > settings.target} />
+            disableInclude={champ => usedSlots + getChampionSlotCost(champ) > settings.target}
+            starPlanning={{ stars: settings.stars, set: (key, star) => update({ stars: { ...settings.stars, [key]: star } }),
+              defaultStar: getTraitLadderDefaultStar, hint: 'Native K/DA units default to 2★. Other units default to 1★, including those with a K/DA Emblem.' }} />
           <p className="text-xs text-[var(--tf-muted)]">Pick the one emblem you rolled. Included champions are required on the final board; excluded champions are never used.</p>
         </fieldset>
         <Button variant="primary" type="submit" disabled={busy || !settings.emblem || usedSlots > settings.target} className="w-full">
@@ -139,7 +144,7 @@ function Planner() {
               return <button key={last.units.join(',')} type="button" aria-pressed={open === index} aria-controls="ladder-guide"
                 onClick={() => setOpen(index)} className="tf-panel text-left hover:border-[var(--tf-accent)] aria-pressed:border-[var(--tf-accent)]">
                 <span className="flex flex-wrap justify-between gap-2 text-sm font-bold"><span>Board {index + 1} · Lv. {last.level}</span><span className="text-[var(--tf-accent)]">{last.activeTraits.length} traits</span></span>
-                <UnitList keys={last.units} catalog={catalog} />
+                <UnitList keys={last.units} catalog={catalog} stars={championStars} />
                 <span className="text-xs text-[var(--tf-muted)]">{open === index ? 'Guide shown below' : 'View level guide →'}</span>
               </button>
             })}
@@ -147,10 +152,10 @@ function Planner() {
       {activePlan && <section id="ladder-guide" aria-labelledby="ladder-guide-title" className="space-y-3">
         <div>
           <h2 id="ladder-guide-title" tabIndex={-1} ref={guideHeading} className="scroll-mt-[var(--tf-sticky-top)] text-lg font-bold">Board {(open ?? 0) + 1} · Level guide</h2>
-          <p className="text-xs text-[var(--tf-muted)]">Favors active non-unique traits without relying on expensive early rolls. Ordinary 4-costs start at level 7; quest units follow their unlock requirements. Units count as 1★. Field the board in player combat to progress the augment.</p>
+          <p className="text-xs text-[var(--tf-muted)]">Favors active non-unique traits without relying on expensive early rolls. Ordinary 4-costs start at level 7; quest units follow their unlock requirements. Native K/DA units default to 2★ whenever fielded. Field the board in player combat to progress the augment.</p>
         </div>
         <ol className="space-y-2">
-          {activePlan.stages.map((stage, index) => <LevelStep key={stage.level} stage={stage} opening={index === 0} catalog={catalog} emblemName={selectedEmblem?.name ?? 'Emblem'} />)}
+          {activePlan.stages.map((stage, index) => <LevelStep key={stage.level} stage={stage} opening={index === 0} catalog={catalog} stars={championStars} emblemName={selectedEmblem?.name ?? 'Emblem'} />)}
         </ol>
       </section>}
     </section>
@@ -161,26 +166,32 @@ function Portrait({ unit }: { unit?: Doc<'champions'> }) {
   return unit?.iconPath ? <img src={getImageUrl(unit.iconPath)} alt="" loading="lazy" className="size-6 shrink-0 rounded object-cover" /> : null
 }
 
-function UnitList({ keys, catalog }: { keys: ReadonlyArray<string>; catalog: Catalog }) {
+type Stars = Readonly<Partial<Record<string, ChampionStar>>>
+function UnitList({ keys, catalog, stars }: { keys: ReadonlyArray<string>; catalog: Catalog; stars: Stars }) {
   return <span className="my-2 flex flex-wrap gap-1.5">
-    {keys.map(key => <span key={key} className="inline-flex items-center gap-1 rounded-md bg-[var(--tf-recessed)] pr-1.5 text-xs">
-      <Portrait unit={catalog.get(key)} />{catalog.get(key)?.name ?? key}
-    </span>)}
+    {keys.map(key => {
+      const champion = catalog.get(key)
+      const star = stars[key] ?? getTraitLadderDefaultStar(champion)
+      return <span key={key} className="inline-flex items-center gap-1 rounded-md bg-[var(--tf-recessed)] pr-1.5 text-xs">
+        <Portrait unit={champion} />{champion?.name ?? key}
+        {star > 1 && <span className="text-[var(--tf-accent)]">{star}★</span>}
+      </span>
+    })}
   </span>
 }
 
-function LevelStep({ stage, opening, catalog, emblemName }: { stage: LadderStage; opening: boolean; catalog: Catalog; emblemName: string }) {
+function LevelStep({ stage, opening, catalog, emblemName, stars }: { stage: LadderStage; opening: boolean; catalog: Catalog; emblemName: string; stars: Stars }) {
   return <li className="tf-panel space-y-1.5">
     <div className="flex flex-wrap justify-between gap-2"><h3 className="font-bold">Level {stage.level}</h3><strong className="text-sm text-[var(--tf-accent)]">{stage.activeTraits.length} active traits</strong></div>
-    {!opening && stage.removed.length > 0 && <div><span className="text-xs font-bold text-[var(--tf-danger)]">Remove</span><UnitList keys={stage.removed} catalog={catalog} /></div>}
-    {stage.added.length > 0 && <div><span className="text-xs font-bold text-emerald-300">{opening ? 'Field' : 'Add'}</span><UnitList keys={stage.added} catalog={catalog} /></div>}
+    {!opening && stage.removed.length > 0 && <div><span className="text-xs font-bold text-[var(--tf-danger)]">Remove</span><UnitList keys={stage.removed} catalog={catalog} stars={stars} /></div>}
+    {stage.added.length > 0 && <div><span className="text-xs font-bold text-emerald-300">{opening ? 'Field' : 'Add'}</span><UnitList keys={stage.added} catalog={catalog} stars={stars} /></div>}
     {!opening && stage.removed.length === 0 && stage.added.length === 0 && <p className="text-sm">Keep your previous board.</p>}
-    {!opening && <details className="text-xs"><summary className="cursor-pointer font-semibold">Full board · {stage.units.length} champions</summary><UnitList keys={stage.units} catalog={catalog} /></details>}
+    {!opening && <details className="text-xs"><summary className="cursor-pointer font-semibold">Full board · {stage.units.length} champions</summary><UnitList keys={stage.units} catalog={catalog} stars={stars} /></details>}
     <p className="text-xs"><strong>{emblemName}:</strong> {stage.emblemHolder ? catalog.get(stage.emblemHolder)?.name ?? stage.emblemHolder : 'No eligible holder'}</p>
     <div className="flex flex-wrap gap-1" aria-label="Active traits">
-      {stage.activeTraits.map(trait => <span key={trait.key}
+      {stage.activeTraits.map(trait => <span key={trait.key} title={trait.key === KDA_TRAIT_ID ? `${trait.count} total stars · breakpoint ${trait.breakpoint}` : undefined}
         className={`rounded border px-1.5 py-0.5 text-xs ${stage.gainedTraits.includes(trait.name) && !opening ? 'border-emerald-400/40 text-emerald-300' : 'border-[var(--tf-border)] text-[var(--tf-muted)]'}`}>
-        {stage.gainedTraits.includes(trait.name) && !opening ? '+ ' : ''}{trait.name}
+        {stage.gainedTraits.includes(trait.name) && !opening ? '+ ' : ''}{trait.name}{trait.key === KDA_TRAIT_ID && ` ${trait.breakpoint}`}
       </span>)}
     </div>
     {stage.lostTraits.length > 0 && <p className="text-xs text-[var(--tf-danger)]">No longer active: {stage.lostTraits.join(', ')}</p>}
