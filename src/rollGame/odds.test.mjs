@@ -16,6 +16,41 @@ const compare = (input = {}) => compareRollOdds({ ...defaults, ...input });
 const approx = (actual, expected, tolerance) =>
     assert.ok(Math.abs(actual - expected) < tolerance, `${actual} not within ${tolerance} of ${expected}`);
 
+test("two-stage roll is the only plan that can hit targets sold at different levels", () => {
+    const rules = { ...defaults.rules, shopOdds: { 2: [100, 0, 0, 0, 0], 3: [0, 100, 0, 0, 0] } };
+    const targets = [target(), target({ cost: 2, contested: 24 })];
+    const result = compare({ rules, gold: 15, targets, split: { spendCap: 6, priorityTargets: 1 } });
+    assert.equal(result.now.completedCounts[2], 0);
+    assert.equal(result.next.completedCounts[2], 0);
+    assert.equal(result.split.completedCounts[2], result.split.trials);
+    assert.equal(result.split.earlyHits, result.split.trials);
+    assert.equal(result.split.averageGoldAfterXp, 8); // 15 - 4 XP - 3 early spend, not the full 6g cap.
+});
+
+test("partial early purchases and remaining pool carry into the next phase", () => {
+    const rules = { ...defaults.rules, shopOdds: { 2: [100, 0, 0, 0, 0], 3: [100, 0, 0, 0, 0] } };
+    const { split } = compare({ rules, gold: 21, targets: [target({ star: 3, contested: 21 })],
+        otherAvailable: [1, 0, 0, 0, 0], split: { spendCap: 13, priorityTargets: 1 } });
+    // A missed early upgrade still has purchases on the bench; the remaining gold
+    // cannot buy a 3★ from scratch, but it can finish the goal with those copies.
+    assert.ok(split.earlyHits > 0 && split.earlyHits < split.trials);
+    assert.ok(split.averageGoldAfterXp > 4 && split.averageGoldAfterXp < 10);
+    assert.equal(split.completedCounts[1], split.trials);
+});
+
+test("zero early budget reproduces leveling first; unaffordable XP and level cap omit the split", () => {
+    const options = { spendCap: 0, priorityTargets: 1 };
+    const { next, split } = compare({ gold: 30, split: options });
+    assert.deepEqual(split.targetHits, next.targetHits);
+    assert.deepEqual(split.completedCounts, next.completedCounts);
+    assert.equal(split.earlyHits, 0);
+    assert.equal(compare({ gold: 3, split: options }).split, null);
+    assert.equal(compare({ level: 10, gold: 100, split: options }).split, null);
+    const reserved = compare({ gold: 6, split: { ...options, spendCap: 12 } }).split;
+    assert.equal(reserved.spendCap, 2);
+    assert.equal(reserved.earlyHits, 0); // A 2g refresh alone cannot buy the copy.
+});
+
 function assertOutcome(plan, completed, hits) {
     assert.ok(plan.trials > 0);
     assert.deepEqual(plan.completedCounts, Array.from({ length: hits.length + 1 }, (_, i) => i === completed ? plan.trials : 0));

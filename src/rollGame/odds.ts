@@ -20,6 +20,7 @@ export type RollOddsInput = {
     gold: number;
     targets: ReadonlyArray<{ cost: Cost; star: Star; owned: number; contested: number }>;
     otherAvailable: readonly [number, number, number, number, number];
+    split?: { spendCap: number; priorityTargets: number };
 };
 
 export type RollOddsPlan = {
@@ -33,9 +34,12 @@ export type RollOddsPlan = {
     targetHits: ReadonlyArray<number>;
 };
 
+type SplitMetrics = { spendCap: number; priorityTargets: number; earlyHits: number; averageGoldAfterXp: number };
+export type SplitRollOddsPlan = RollOddsPlan & SplitMetrics;
 export type RollOddsResult = {
     now: RollOddsPlan;
     next: RollOddsPlan | null;
+    split: SplitRollOddsPlan | null;
 };
 
 function goldToFinish(needed: number, cost: Cost, offers = 0): number {
@@ -43,7 +47,7 @@ function goldToFinish(needed: number, cost: Cost, offers = 0): number {
 }
 
 /** Compare paid refreshes, prioritizing still-attainable goals in input order within each shop. */
-export function compareRollOdds({ rules, level, xp, gold, targets, otherAvailable }: RollOddsInput): RollOddsResult {
+export function compareRollOdds({ rules, level, xp, gold, targets, otherAvailable, split }: RollOddsInput): RollOddsResult {
     const size = targets.length;
     const costs: Array<Cost> = [];
     const tiers = new Uint8Array(size);
@@ -53,7 +57,6 @@ export function compareRollOdds({ rules, level, xp, gold, targets, otherAvailabl
     const byTier: Array<Array<number>> = [[], [], [], [], []];
     const tierMasks = new Uint16Array(5);
     const maxed = copiesOf(3);
-    let initiallyDone = 0;
 
     for (let i = 0; i < size; i++) {
         const { cost, star, owned, contested } = targets[i];
@@ -64,44 +67,37 @@ export function compareRollOdds({ rules, level, xp, gold, targets, otherAvailabl
         tiers[i] = tier;
         initialNeeded[i] = needed;
         initialPool[i] = stock;
-        if (!needed) initiallyDone++;
         if (!stock) continue;
         initialTargetCopies[tier] += stock;
         byTier[tier].push(i);
         if (needed && stock >= needed) tierMasks[tier] |= 1 << i;
     }
 
-    function evaluate(planLevel: number, xpGold: number): RollOddsPlan {
-        const completedCounts = Array<number>(size + 1).fill(0);
-        const targetHits = Array<number>(size).fill(0);
-        const trials = xpGold > gold ? 0 : TRIALS;
-        const plan = { level: planLevel, xpGold, trials, completedCounts, targetHits };
-        if (!trials) return plan;
-
+    function phase(planLevel: number, targetMask: number) {
         const [a, b, c, d, e] = rules.shopOdds[planLevel];
-        const ab = a + b;
-        const abc = ab + c;
-        const abcd = abc + d;
-        const offsets = [0, a, ab, abc, abcd];
-        const inverseOdds = [1 / a, 1 / b, 1 / c, 1 / d, 1 / e];
+        const ab = a + b, abc = ab + c, abcd = abc + d;
         const oddsMask = (a ? tierMasks[0] : 0) | (b ? tierMasks[1] : 0) | (c ? tierMasks[2] : 0)
             | (d ? tierMasks[3] : 0) | (e ? tierMasks[4] : 0);
-        const budget = gold - xpGold;
-        let initialBuyable = 0;
-        let initialMaxGold = 0;
-        for (let i = 0; i < size; i++) {
-            if (!(oddsMask & (1 << i))) continue;
-            const price = goldToFinish(initialNeeded[i], costs[i]);
-            if (price > budget) continue;
-            initialBuyable |= 1 << i;
-            initialMaxGold = Math.max(initialMaxGold, price);
-        }
-        if (!initialBuyable) {
-            completedCounts[initiallyDone] = trials;
-            for (let i = 0; i < size; i++) if (!initialNeeded[i]) targetHits[i] = trials;
-            return plan;
-        }
+        return { a, ab, abc, abcd, offsets: [0, a, ab, abc, abcd],
+            inverseOdds: [1 / a, 1 / b, 1 / c, 1 / d, 1 / e], mask: oddsMask & targetMask };
+    }
+    const current = phase(level, -1);
+    const next = level < MAX_LEVEL ? phase(level + 1, -1) : null;
+    const xpGold = next ? Math.ceil((rules.xpToNext[level] - xp) / BUY_XP_AMOUNT) * BUY_XP_COST : 0;
+    const splitMetrics: SplitMetrics | null = split && next && xpGold <= gold ? {
+        spendCap: Math.min(split.spendCap, gold - xpGold), priorityTargets: split.priorityTargets, earlyHits: 0, averageGoldAfterXp: 0,
+    } : null;
 
+    function evaluate(planLevel: number, xpCost: number, finalPhase: typeof current, twoPhase?: SplitMetrics): RollOddsPlan {
+        const completedCounts = Array<number>(size + 1).fill(0);
+        const targetHits = Array<number>(size).fill(0);
+        const trials = xpCost > gold ? 0 : TRIALS;
+        const plan = { level: planLevel, xpGold: xpCost, trials, completedCounts, targetHits };
+        if (!trials) return plan;
+
+        const budget = gold - xpCost;
+        const early = twoPhase ? phase(level, (1 << twoPhase.priorityTargets) - 1) : null;
+        let goldAfterXp = 0;
         const needed = new Uint8Array(size);
         const pool = new Uint8Array(size);
         const targetCopies = new Int32Array(5);
@@ -116,19 +112,20 @@ export function compareRollOdds({ rules, level, xp, gold, targets, otherAvailabl
             return (seed >>> 0) / 0x100000000;
         }
 
-        for (let trial = 0; trial < trials; trial++) {
-            let cash = budget;
-            // Hash the trial index so both plans draw from the same independent trial seeds.
-            seed = Math.imul(trial + 1, 0x9e3779b1);
-            seed = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b);
-            seed ^= seed >>> 13;
-            let maxGold = initialMaxGold;
-            let buyable = initialBuyable;
-            let completed = initiallyDone;
-            needed.set(initialNeeded);
-            pool.set(initialPool);
-            targetCopies.set(initialTargetCopies);
-
+        function rollPhase({ a, ab, abc, abcd, offsets, inverseOdds, mask }: typeof current, cash: number) {
+            let maxGold = 0;
+            let buyable = 0;
+            let pending = mask;
+            while (pending) {
+                const bit = pending & -pending;
+                pending ^= bit;
+                const index = 31 - Math.clz32(bit);
+                if (!needed[index]) continue;
+                const price = goldToFinish(needed[index], costs[index]);
+                if (price > cash) continue;
+                buyable |= bit;
+                maxGold = Math.max(maxGold, price);
+            }
             while (buyable) {
                 if (cash < maxGold) {
                     // Until the budget crosses this bound, every remaining goal can still finish alone.
@@ -185,7 +182,6 @@ export function compareRollOdds({ rules, level, xp, gold, targets, otherAvailabl
                     targetCopies[tier] -= bought;
                     if (!needed[index]) {
                         buyable ^= bit;
-                        completed++;
                         // A target at 3★ no longer appears; lesser stars still compete for slots.
                         if (targets[index].star === 3) {
                             targetCopies[tier] -= pool[index];
@@ -195,13 +191,37 @@ export function compareRollOdds({ rules, level, xp, gold, targets, otherAvailabl
                 }
             }
 
-            completedCounts[completed]++;
-            for (let i = 0; i < size; i++) if (!needed[i]) targetHits[i]++;
+            return cash;
         }
+
+        for (let trial = 0; trial < trials; trial++) {
+            // Common trial seeds keep the comparison deterministic.
+            seed = Math.imul(trial + 1, 0x9e3779b1);
+            seed = Math.imul(seed ^ (seed >>> 16), 0x85ebca6b);
+            seed ^= seed >>> 13;
+            needed.set(initialNeeded);
+            pool.set(initialPool);
+            targetCopies.set(initialTargetCopies);
+            let cash = budget;
+            if (early && twoPhase) {
+                cash -= twoPhase.spendCap - rollPhase(early, twoPhase.spendCap);
+                goldAfterXp += cash;
+                let hit = true;
+                for (let i = 0; i < twoPhase.priorityTargets; i++) if (needed[i]) { hit = false; break; }
+                if (hit) twoPhase.earlyHits++;
+            }
+            rollPhase(finalPhase, cash);
+            let completed = 0;
+            for (let i = 0; i < size; i++) if (!needed[i]) { targetHits[i]++; completed++; }
+            completedCounts[completed]++;
+        }
+        if (twoPhase) twoPhase.averageGoldAfterXp = goldAfterXp / trials;
         return plan;
     }
 
-    const canLevelUp = level < MAX_LEVEL;
-    const xpGold = canLevelUp ? Math.ceil((rules.xpToNext[level] - xp) / BUY_XP_AMOUNT) * BUY_XP_COST : 0;
-    return { now: evaluate(level, 0), next: canLevelUp ? evaluate(level + 1, xpGold) : null };
+    return {
+        now: evaluate(level, 0, current),
+        next: next ? evaluate(level + 1, xpGold, next) : null,
+        split: splitMetrics && next ? { ...evaluate(level + 1, xpGold, next, splitMetrics), ...splitMetrics } : null,
+    };
 }

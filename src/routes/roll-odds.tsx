@@ -5,14 +5,14 @@ import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Doc } from "../../convex/_generated/dataModel";
 import type { Cost, RollRules, Star } from "~/rollGame/engine";
-import type { RollOddsInput, RollOddsPlan, RollOddsResult } from "~/rollGame/odds";
+import type { RollOddsInput, RollOddsPlan, RollOddsResult, SplitRollOddsPlan } from "~/rollGame/odds";
 import { COST_COLOR } from "~/arena/theme";
 import { decodeComp } from "~/rollGame/compParam";
 import { BUY_XP_AMOUNT, BUY_XP_COST, MAX_LEVEL, REROLL_COST, copiesOf, getPoolSize, getRollRules, getShopTier } from "~/rollGame/engine";
 import { ROLL_ODDS_MAX_TARGETS } from "~/rollGame/odds";
 
 const TITLE = "TFT Roll Odds Calculator — T-Flex-T";
-const DESCRIPTION = "Compare your TFT comp’s upgrade odds if you roll now or buy XP and roll at the next level.";
+const DESCRIPTION = "Compare rolling now, leveling first, or rolling for key upgrades before buying XP.";
 
 type RollSearch = { comp?: string; gold?: number; level?: number; xp?: number };
 
@@ -117,11 +117,12 @@ function formatOdds(hits: number, trials: number) {
     return percent.format(chance);
 }
 
-function PlanCard({ title, plan, targetCount, gold }: {
+function PlanCard({ title, plan, targetCount, gold, split }: {
     title: string;
     plan: RollOddsPlan | null;
     targetCount: number;
     gold: number;
+    split?: SplitRollOddsPlan;
 }) {
     return (
         <section className={PANEL}>
@@ -133,7 +134,10 @@ function PlanCard({ title, plan, targetCount, gold }: {
                 : <>
                     <p className="mt-2 text-3xl font-black tabular-nums text-amber-300">{formatOdds(plan.completedCounts[targetCount], plan.trials)}</p>
                     <p className="text-sm text-gray-300">All targets</p>
-                    <p className="mt-3 text-sm text-gray-400">{gold - plan.xpGold}g for refreshes and purchases{plan.xpGold > 0 && ` after ${plan.xpGold}g for XP`}</p>
+                    {split ? <>
+                        <p className="mt-3 text-sm text-gray-300">Hit all early targets before leveling: <strong className="tabular-nums text-amber-300">{formatOdds(split.earlyHits, plan.trials)}</strong></p>
+                        <p className="mt-1 text-sm text-gray-400">Up to {split.spendCap}g before leveling · {split.xpGold}g reserved for XP · {split.averageGoldAfterXp.toFixed(1)}g left on average for the second roll.</p>
+                    </> : <p className="mt-3 text-sm text-gray-400">{gold - plan.xpGold}g for refreshes and purchases{plan.xpGold > 0 && ` after ${plan.xpGold}g for XP`}</p>}
                     {targetCount > 1 && <>
                         <p className="mt-1 text-sm text-gray-400">
                             At least one target: <strong className="tabular-nums text-gray-200">{formatOdds(plan.trials - plan.completedCounts[0], plan.trials)}</strong>
@@ -192,6 +196,12 @@ function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRul
     const [level, setLevel] = useState(seed.level ?? 7);
     const [xp, setXp] = useState(() => integerInRange(seed.xp, 0, (rules.xpToNext[level] ?? 1) - 1) ?? 0);
     const [gold, setGold] = useState(seed.gold ?? 50);
+    const [splitEnabled, setSplitEnabled] = useState(false);
+    const [earlyGold, setEarlyGold] = useState(12);
+    const [earlyTargets, setEarlyTargets] = useState(1);
+    const xpToNext = level < MAX_LEVEL ? rules.xpToNext[level] : undefined;
+    const xpGold = xpToNext === undefined ? null : Math.ceil((xpToNext - xp) / BUY_XP_AMOUNT) * BUY_XP_COST;
+    const earlyBudget = xpGold !== null && gold >= xpGold ? gold - xpGold : null;
     const [otherRemoved, setOtherRemoved] = useState<Pools>([0, 0, 0, 0, 0]);
     const [request, setRequest] = useState<OddsRequest | null>(null);
     const [response, setResponse] = useState<{ request: OddsRequest; result: RollOddsResult | null } | null>(null);
@@ -224,9 +234,12 @@ function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRul
         }
         return {
             rules, level, xp, gold, otherAvailable,
+            split: splitEnabled && earlyBudget !== null ? {
+                spendCap: Math.min(earlyGold, earlyBudget), priorityTargets: Math.min(earlyTargets, selected.length),
+            } : undefined,
             targets: selected.map(({ target: { star, owned, contested }, champion }) => ({ cost: champion.cost, star, owned, contested })),
         };
-    }, [activeTiers, selected, otherPool, otherRemoved, rules, level, xp, gold]);
+    }, [activeTiers, selected, otherPool, otherRemoved, rules, level, xp, gold, splitEnabled, earlyBudget, earlyGold, earlyTargets]);
 
     // A request belongs to this exact input snapshot. Edits hide old output immediately
     // and terminate the worker, including when a URL prefill remounts the form.
@@ -260,7 +273,6 @@ function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRul
         };
     }, [activeRequest]);
 
-    const xpToNext = level < MAX_LEVEL ? rules.xpToNext[level] : undefined;
     const atTargetLimit = selected.length >= ROLL_ODDS_MAX_TARGETS;
     const pick = catalog.byKey.get(picker);
     const canAdd = !atTargetLimit && pick !== undefined && !selectedKeys.has(pick.key);
@@ -384,6 +396,30 @@ function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRul
                     </>}
                 </section>
 
+                {selected.length > 0 && xpGold !== null && <section aria-label="Two-stage roll" className={PANEL}>
+                    <label className="flex items-center gap-2 text-sm font-semibold">
+                        <input type="checkbox" checked={splitEnabled} onChange={event => setSplitEnabled(event.currentTarget.checked)} />
+                        Try a small roll before leveling
+                    </label>
+                    {splitEnabled && (earlyBudget === null
+                        ? <p className="mt-2 text-sm text-amber-200">You need {xpGold}g to level; you have {gold}g. The two-stage plan is unavailable.</p>
+                        : <>
+                            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                                <CountField label="Early spend cap (gold)" max={earlyBudget} value={Math.min(earlyGold, earlyBudget)} onChange={setEarlyGold} />
+                                <label className="text-sm text-gray-300">Early targets
+                                    <select className={INPUT} value={Math.min(earlyTargets, selected.length)} onChange={event => setEarlyTargets(Number(event.currentTarget.value))}>
+                                        {selected.map(({ champion }, index) => <option key={champion.key} value={index + 1}>
+                                            {index + 1} · {index === 0 ? champion.name : `through ${champion.name}`}
+                                        </option>)}
+                                    </select>
+                                </label>
+                            </div>
+                            <p className="mt-2 text-xs text-gray-400">
+                                Reserve {xpGold}g for XP. The cap includes refreshes and purchases. Roll for the first targets on your list, then level when they are complete or no longer affordable within the cap. Keep any copies already bought.
+                            </p>
+                        </>)}
+                </section>}
+
                 {activeTiers.length > 0 && <details className={PANEL}>
                     <summary className="cursor-pointer font-bold text-white">Other copies removed <span className="ml-1 text-xs font-normal text-gray-400">Optional · shared by shop tier</span></summary>
                     <p className="mt-2 text-sm text-gray-400">Count only other regular champions taken out of the pool. Don’t include any target champion or unlockable unit.</p>
@@ -411,15 +447,16 @@ function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRul
                         {reply && !result ? "The calculation couldn’t finish. Try again."
                             : result ? `Estimated odds · ${result.now.trials.toLocaleString("en-US")} trials per available plan`
                             : calculating ? "Simulating shared shops and purchases…"
-                            : input ? "Compare both plans using the current inputs." : "Add a target to calculate odds."}
+                            : input ? "Compare plans using the current inputs." : "Add a target to calculate odds."}
                     </p>
                 </div>
             </form>
 
             {result && <section aria-label="Estimated odds" className="space-y-4">
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className={`grid gap-4 sm:grid-cols-2 ${result.split ? "lg:grid-cols-3" : ""}`}>
                     <PlanCard title="Roll now" plan={result.now} targetCount={selected.length} gold={gold} />
                     <PlanCard title="Level up, then roll" plan={result.next} targetCount={selected.length} gold={gold} />
+                    {result.split && <PlanCard title="Small roll → level up → roll" plan={result.split} split={result.split} targetCount={selected.length} gold={gold} />}
                 </div>
                 <section className={PANEL}>
                     <h3 className="font-bold text-white">Odds by target</h3>
@@ -427,9 +464,10 @@ function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRul
                         <caption className="sr-only">Chance of completing each target under the same shared budget</caption>
                         <thead className="text-xs text-gray-400">
                             <tr>
-                                <th scope="col" className="w-1/2 py-2 font-semibold">Target</th>
+                                <th scope="col" className={`${result.split ? "w-2/5" : "w-1/2"} py-2 font-semibold`}>Target</th>
                                 <th scope="col" className="px-1 py-2 text-right font-semibold">Roll now</th>
                                 <th scope="col" className="py-2 text-right font-semibold">Level up, then roll</th>
+                                {result.split && <th scope="col" className="py-2 pl-1 text-right font-semibold">Two-stage</th>}
                             </tr>
                         </thead>
                         <tbody>
@@ -438,6 +476,7 @@ function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRul
                                     <th scope="row" className="break-words py-2 pr-1 font-medium text-gray-100">{champion.name} <span className="whitespace-nowrap text-amber-300">{target.star}★</span></th>
                                     <td className="px-1 py-2 text-right tabular-nums">{formatOdds(result.now.targetHits[index], result.now.trials)}</td>
                                     <td className="py-2 text-right tabular-nums">{result.next?.trials ? formatOdds(result.next.targetHits[index], result.next.trials) : "—"}</td>
+                                    {result.split && <td className="py-2 pl-1 text-right tabular-nums">{formatOdds(result.split.targetHits[index], result.split.trials)}</td>}
                                 </tr>
                             ))}
                         </tbody>
@@ -448,8 +487,8 @@ function Calculator({ catalog, rules, seed }: { catalog: Catalog; rules: RollRul
             <details className={`${PANEL} text-sm text-gray-400`}>
                 <summary className="cursor-pointer font-bold text-white">How the estimate works</summary>
                 <div className="mt-2 space-y-2">
-                    <p>Both plans start with the same gold. Leveling buys XP in blocks of {BUY_XP_AMOUNT} for {BUY_XP_COST}g. Only paid refreshes ({REROLL_COST}g) count; the current shop, free shops, future income and passive XP are not included.</p>
-                    <p>Targets share one budget for refreshes and purchases. The simulation buys useful copies at their listed price, stops buying at each goal, and skips targets it can no longer finish with the remaining gold or pool. If gold is tight in the same shop, higher targets in the list go first. Some targets can be hit even when all are out of reach.</p>
+                    <p>All plans use the same starting gold and happen in the same round. Leveling buys XP in blocks of {BUY_XP_AMOUNT} for {BUY_XP_COST}g. Only paid refreshes ({REROLL_COST}g) count; the current shop, free shops, future income and passive XP are not included. Upgrade odds do not predict combat or HP loss.</p>
+                    <p>Targets share one budget for refreshes and purchases. Each phase skips targets that cannot be completed within its remaining budget or pool, even if buying a partial upgrade might help later. If gold is tight in the same shop, higher targets in the list go first.</p>
                     <p>Each slot uses the plan’s tier odds. Copies are drawn without replacement within the shop, with no fallback from an empty tier. Unbought offers return to the pool; bought copies stay out. Completed targets can still appear until they reach 3★. The rest of the lobby is held fixed.</p>
                     <p>Percentages are simulation estimates, not exact probabilities. A 0% or 100% result can mean that a rare outcome wasn’t observed.</p>
                 </div>
