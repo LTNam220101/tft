@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { ConvexHttpClient } from "convex/browser";
+import { useMutation } from "convex/react";
+import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
 import type { PublicRecapResult } from "../../convex/yearRecapModel";
 import { Button } from "~/ui/primitives";
@@ -52,10 +54,14 @@ function PublishedRecap({ platform, name, tag }: RecapParams) {
     const loaded = Route.useLoaderData();
     const [sample, setSample] = useState<ProgressSample | null>(null);
     const [refreshFailed, setRefreshFailed] = useState(false);
-    const initialStatus = loaded?.status;
+    const [requestPending, setRequestPending] = useState(false);
+    const [requested, setRequested] = useState(false);
+    const [requestError, setRequestError] = useState("");
+    const request = useMutation(api.yearRecap.request);
     const data = sample ? sample.data : loaded;
+    const shouldPoll = requested || data?.status === "generating";
     useEffect(() => {
-        if (initialStatus !== "generating") return;
+        if (!shouldPoll) return;
         const controller = new AbortController();
         const client = new ConvexHttpClient(import.meta.env.VITE_CONVEX_URL, {
             fetch: (input, options) => fetch(input, {
@@ -69,6 +75,7 @@ function PublishedRecap({ platform, name, tag }: RecapParams) {
                 const result = await client.query(api.yearRecap.get, { platform, name, tag });
                 if (controller.signal.aborted) return;
                 setSample({ data: result, sampledAt: Date.now() });
+                setRequested(false);
                 setRefreshFailed(false);
                 if (result?.status !== "generating") return;
             } catch {
@@ -82,8 +89,26 @@ function PublishedRecap({ platform, name, tag }: RecapParams) {
             window.clearTimeout(timer);
             controller.abort();
         };
-    }, [initialStatus, platform, name, tag]);
+    }, [shouldPoll, platform, name, tag]);
+
+    async function generate() {
+        setRequestPending(true);
+        setRequestError("");
+        try {
+            await request({ platform, name, tag });
+            setRequested(true);
+        } catch (error) {
+            setRequestError(error instanceof ConvexError && typeof error.data === "string"
+                ? error.data : "Could not start the recap. Try again in a moment.");
+        } finally {
+            setRequestPending(false);
+        }
+    }
+
     if (data?.status === "published") return <RecapStory snapshot={data.recap} />;
+    if (requested) return <RecapNotice title="Starting your recap">
+        <p role="status">{refreshFailed ? "Could not load progress. Retrying…" : "Recap requested. Waiting for collection progress…"}</p>
+    </RecapNotice>;
     if (data?.status === "generating") {
         const elapsed = sample ? Math.max(0, Math.floor((sample.sampledAt - data.startedAt) / 1000)) : null;
         return <RecapNotice title="Your recap is being generated">
@@ -105,11 +130,19 @@ function PublishedRecap({ platform, name, tag }: RecapParams) {
             {refreshFailed && <p role="status">Could not refresh progress. Retrying…</p>}
         </RecapNotice>;
     }
-    return <RecapNotice title={data?.status === "failed" ? "Recap generation stopped" : "No published recap found"}>
-        {data?.status === "failed"
-            ? <p>The recap for <strong>{name}#{tag}</strong> could not be generated. A site admin can retry it without losing saved matches.</p>
-            : <p>There’s no published TFT 2026 recap for <strong>{name}#{tag}</strong> on {recapRegion(platform)?.label}. Check the Riot ID and server, or ask a site admin to publish it.</p>}
-        <div className="tf-page-actions"><RecapSearchLink riotId={`${name}#${tag}`} platform={platform} /></div>
+    const failed = data?.status === "failed";
+    return <RecapNotice title={failed ? "Recap generation stopped" : "Generate your 2026 recap"}>
+        {failed
+            ? <p>The recap for <strong>{name}#{tag}</strong> could not be generated. Check the Riot ID and server before retrying. Saved matches won’t be lost.</p>
+            : <p>There’s no recap yet for <strong>{name}#{tag}</strong> on {recapRegion(platform)?.label}.</p>}
+        <p>Generation runs in the background. The recap will be published to this link and anyone with it can view the summary.</p>
+        {requestError && <p role="alert">{requestError}</p>}
+        <div className="tf-page-actions">
+            <Button variant="primary" disabled={requestPending} onClick={() => { void generate(); }}>
+                {requestPending ? "Starting…" : failed ? "Retry generation" : "Generate & publish"}
+            </Button>
+            <RecapSearchLink riotId={`${name}#${tag}`} platform={platform} />
+        </div>
     </RecapNotice>;
 }
 
