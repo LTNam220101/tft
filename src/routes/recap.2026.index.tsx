@@ -1,4 +1,4 @@
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useId, useState } from "react";
 import type { FormEvent } from "react";
 import { PLAYER_REGIONS } from "~/playerRegions";
@@ -6,7 +6,7 @@ import { Button, PageHeader, Panel } from "~/ui/primitives";
 import { RecapFrame, recapHead, recapRegion } from "~/yearRecap/RecapFrame";
 
 const TITLE = "TFT 2026 Recap — T-Flex-T";
-const DESCRIPTION = "Find your published Teamfight Tactics 2026 recap: placement highlights, activity, and the pieces you played most.";
+const DESCRIPTION = "Find or generate your Teamfight Tactics 2026 recap: placements, activity, and your most-played pieces.";
 
 type RecapSearch = { riotId?: string; platform?: string };
 
@@ -38,7 +38,7 @@ function RecapLookup({ riotId, platform }: RecapSearch) {
     }
 
     return <form className="recap-lookup" aria-labelledby="recap-lookup-title" noValidate onSubmit={submit}>
-        <h2 id="recap-lookup-title">Find a published recap</h2>
+        <h2 id="recap-lookup-title">Find or create a recap</h2>
         <div className="recap-lookup-fields">
             <label>Riot ID
                 <input className="tf-input" name="riotId" defaultValue={riotId} required maxLength={80} autoComplete="off" placeholder="GameName#Tag"
@@ -69,9 +69,8 @@ function RecapLanding() {
                 <p className="recap-caption">Recaps use the 2026 matches Riot made available when the snapshot was generated.</p>
             </Panel>
             <Panel>
-                <h2>Nothing published yet?</h2>
-                <p className="recap-caption">A site admin must generate and publish a recap before it can be found or shared.</p>
-                <Link to="/cms" hash="year-recap" className="tf-button">Open recap administration <span aria-hidden="true">↗</span></Link>
+                <h2>Make a recap and share it</h2>
+                <p className="recap-caption">If your Riot ID has no recap yet, you can generate one without signing in. Anyone with the link can view the published summary.</p>
             </Panel>
         </div>
     </RecapFrame>;

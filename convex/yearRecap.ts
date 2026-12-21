@@ -13,6 +13,8 @@ import type { PublicRecapResult, RecapMatch, RecapProgress, RecapSnapshot, Recap
 
 const REFRESH_MS = 24 * 60 * 60_000
 const LEASE_MS = 90_000
+const PUBLIC_REQUEST_GAP_MS = 30_000
+const PUBLIC_RETRY_GAP_MS = 10 * 60_000
 
 type Input = { platform: string; name: string; tag: string }
 type RecapIdentity = Input & { nameKey: string; tagKey: string }
@@ -65,13 +67,17 @@ export const job = query({
     },
 })
 
-async function begin(ctx: MutationCtx, args: Input): Promise<Id<'tftYearRecaps'>> {
+async function begin(ctx: MutationCtx, args: Input, visitor = false): Promise<Id<'tftYearRecaps'>> {
     const key = identity(args)
     if (!key) throw new ConvexError('Enter a valid Riot ID and select its TFT server.')
     const current = await lookup(ctx.db, key)
     const now = Date.now()
     const endTime = Math.min(Math.floor(now / 1000), RECAP_END)
-    if (current?.status === 'running') return current._id
+    if (current?.status === 'running' || (visitor && current?.snapshot)) return current._id
+    if (visitor && current?.status === 'failed' && current.nextAt + PUBLIC_RETRY_GAP_MS > now) {
+        const minutes = Math.ceil((current.nextAt + PUBLIC_RETRY_GAP_MS - now) / 60_000)
+        throw new ConvexError(`This recap can be retried in about ${minutes} ${minutes === 1 ? 'minute' : 'minutes'}.`)
+    }
     const closingYear = endTime === RECAP_END && current?.work.endTime !== RECAP_END
     const rebuild = current?.status === 'ready' && current.snapshot !== undefined && current.snapshot.bySet === undefined
     if (current?.status === 'ready' && current.snapshot && !closingYear && !rebuild &&
@@ -81,21 +87,35 @@ async function begin(ctx: MutationCtx, args: Input): Promise<Id<'tftYearRecaps'>
         // An older published recap already has every readable match in the cache.
         work = { ...current.work, startedAt: now, attempts: 0 }
     } else {
-        if (!process.env.RIOT_API_KEY?.trim()) throw new ConvexError('The Riot API key is not configured in Convex.')
+        if (!process.env.RIOT_API_KEY?.trim()) {
+            throw new ConvexError(visitor ? 'Recap generation is temporarily unavailable.' : 'The Riot API key is not configured in Convex.')
+        }
         if (await ctx.db.query('tftYearRecaps').withIndex('by_status', q => q.eq('status', 'running')).first()) {
-            throw new ConvexError('Another recap is using the Riot development-key budget. Try again when it finishes.')
+            throw new ConvexError('Another recap is being generated. Try again when it finishes.')
+        }
+        if (visitor && await ctx.db.query('tftYearRecaps')
+            .withIndex('by_public_request_time', q => q.gt('publicRequestedAt', now - PUBLIC_REQUEST_GAP_MS)).first()) {
+            throw new ConvexError('Recap generation is cooling down. Try again in a few seconds.')
         }
         work = current?.status === 'failed' ? { ...current.work, attempts: 0 } : {
             startedAt: now, endTime, offset: 0, pending: [], more: endTime > RECAP_START, checked: 0, skipped: 0, attempts: 0,
         }
     }
     const version = (current?.version ?? 0) + 1
-    const state = { status: 'running' as const, work, version, nextAt: now }
+    const state = { status: 'running' as const, work, version, nextAt: now, ...(visitor && { publicRequestedAt: now }) }
     const id = current?._id ?? await ctx.db.insert('tftYearRecaps', { ...key, ...state })
     if (current) await ctx.db.patch('tftYearRecaps', id, { ...state, message: undefined })
     await ctx.scheduler.runAfter(0, internal.yearRecap.collect, { id, version })
     return id
 }
+
+// Explicit public opt-in only. Repeated requests reuse a running or published recap.
+export const request = mutation({
+    args: recapIdentityArgs,
+    handler: async (ctx, args): Promise<void> => {
+        await begin(ctx, args, true)
+    },
+})
 
 export const start = mutation({
     args: recapIdentityArgs,
