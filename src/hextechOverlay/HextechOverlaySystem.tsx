@@ -306,12 +306,12 @@ export function HextechOverlayProvider({ children }: { children: ReactNode }) {
       const beam = document.createElement('div');
       beam.className = 'hx-ping-beam';
 
-      const sparks = document.createElement('img');
-      sparks.className = 'hx-ping-sparks';
-      sparks.src = '/lolping/textures/sparks.png';
-      sparks.alt = '';
+      // const sparks = document.createElement('img');
+      // sparks.className = 'hx-ping-sparks';
+      // sparks.src = '/lolping/textures/sparks.png';
+      // sparks.alt = '';
 
-      fx.append(aura, ring1, ring2, beam, sparks);
+      fx.append(aura, ring1, ring2, beam);
 
       if (def.fxStyle === 'allin' && def.fxSecondaryIcon) {
         const crossWrap = document.createElement('div');
