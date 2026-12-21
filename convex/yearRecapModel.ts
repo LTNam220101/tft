@@ -4,8 +4,9 @@ import type { Infer } from 'convex/values'
 export const RECAP_START = Date.UTC(2026, 0, 1) / 1000
 export const RECAP_END = Date.UTC(2027, 0, 1) / 1000
 export const RECAP_PAGE_SIZE = 50
-export const RECAP_BATCH_SIZE = 6
-// Space batches to leave headroom in the development key's 100-request/2-minute window.
+export const RECAP_BATCH_SIZE = 8
+// A measured batch takes ~12.6s with this delay, about 76 of the key's 100 requests per 2 minutes.
+// Player Stats shares the same key, so keep headroom for it.
 export const RECAP_BATCH_DELAY = 10_000
 
 const nullableNumber = v.union(v.number(), v.null())
