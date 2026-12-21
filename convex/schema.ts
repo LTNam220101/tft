@@ -3,6 +3,7 @@ import { v } from 'convex/values'
 import { cmsRole, contentKind, contentValue } from './contentModel'
 import { rankPoint, trackedIdentity } from './rankHistoryModel'
 import { metaMatch, metaSnapshot, metaVisibility } from './vnMetaModel'
+import { recapMatch, recapSnapshot, recapWork } from './yearRecapModel'
 import type { Infer } from 'convex/values'
 
 // Champion schema based on tftchampions-teamplanner.json
@@ -172,6 +173,26 @@ export default defineSchema({
     leaseUntil: v.number(),
     retryAt: v.number(),
   }),
+  tftYearRecaps: defineTable({
+    platform: v.string(),
+    name: v.string(),
+    tag: v.string(),
+    nameKey: v.string(),
+    tagKey: v.string(),
+    puuid: v.optional(v.string()),
+    status: v.union(v.literal('running'), v.literal('ready'), v.literal('failed')),
+    version: v.number(),
+    nextAt: v.number(),
+    message: v.optional(v.string()),
+    work: recapWork,
+    snapshot: v.optional(recapSnapshot),
+  }).index('by_identity', ['platform', 'nameKey', 'tagKey'])
+    .index('by_status', ['status']),
+  tftYearRecapMatches: defineTable({
+    recapId: v.id('tftYearRecaps'),
+    ...recapMatch.fields,
+  }).index('by_recap_match', ['recapId', 'matchId'])
+    .index('by_recap_time', ['recapId', 'at']),
 })
 
 export type Champion = Infer<typeof champion>

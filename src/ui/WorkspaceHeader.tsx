@@ -12,7 +12,7 @@ const workspaces = [
   ] },
   { label: 'Analyze', tools: [
     { to: '/stats', label: 'Player Stats' }, { to: '/stats/rank-history', label: 'Rank & LP' },
-    { to: '/meta/vn', label: 'VN Meta' },
+    { to: '/meta/vn', label: 'VN Meta' }, { to: '/recap/2026', label: '2026 Recap' },
   ] },
   { label: 'Play', tools: [
     { to: '/roll', label: 'Roll Simulator' }, { to: '/arcade', label: 'Arcade 3D' },
@@ -21,7 +21,7 @@ const workspaces = [
 
 export function WorkspaceHeader() {
   const pathname = useLocation({ select: location => location.pathname.replace(/\/$/, '') || '/' })
-  const toolPath = pathname.startsWith('/player/') ? '/stats' : pathname
+  const toolPath = pathname.startsWith('/player/') ? '/stats' : pathname.startsWith('/recap/2026/') ? '/recap/2026' : pathname
   const current = workspaces.find(group => group.tools.some(tool => tool.to === toolPath))
   const header = useRef<HTMLElement>(null)
   useEffect(() => {

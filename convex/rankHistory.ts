@@ -3,7 +3,7 @@ import { internal } from './_generated/api'
 import { action, internalAction, internalMutation, internalQuery, mutation, query } from './_generated/server'
 import { requireCmsRole } from './cmsAccess'
 import { MIN_RANK_SAMPLE_GAP_MS, RANK_DAY_MS, RANK_RETENTION_DAYS, rankPoint, trackedIdentity } from './rankHistoryModel'
-import { RiotResponseError, createRankHistoryRiot, riotRankRetryDelay } from './riotPlayer'
+import { RiotResponseError, createRankHistoryRiot, riotRateLimitDelay } from './riotPlayer'
 import type { Infer } from 'convex/values'
 import type { Doc, Id } from './_generated/dataModel'
 import type { MutationCtx, QueryCtx } from './_generated/server'
@@ -171,7 +171,7 @@ export const track = action({
             }
             return await ctx.runMutation(internal.rankHistory.completeTracking, { generation, identity, tracking })
         } catch (error) {
-            const retryAfterMs = riotRankRetryDelay(error, Date.now())
+            const retryAfterMs = riotRateLimitDelay(error, Date.now())
             await ctx.runMutation(internal.rankHistory.completeCollection, { generation, retryAfterMs, samples: [] })
             throw error
         }
@@ -242,7 +242,7 @@ export const collect = internalAction({
                     samples.push({ id, version, point: { observedAt: Date.now(), rank } })
                 } catch (error) {
                     failures++
-                    retryAfterMs = riotRankRetryDelay(error, Date.now())
+                    retryAfterMs = riotRateLimitDelay(error, Date.now())
                     if (retryAfterMs !== undefined) {
                         status = 'rate-limited'
                         break

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { ClientOnly, createFileRoute } from "@tanstack/react-router";
+import { ClientOnly, Link, createFileRoute } from "@tanstack/react-router";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { useAction } from "convex/react";
 import { ConvexError } from "convex/values";
@@ -496,13 +496,16 @@ function PlayerComponent() {
     const { platform } = Route.useSearch();
     return (
         <Page className="space-y-3">
+            <div className="flex flex-wrap items-start justify-between gap-3">
                 <PlayerLookup key={platform} initialPlatform={platform} />
-                <ClientOnly fallback={<ProfileLoading name={name} tag={tag} />}>
-                    <ProfileDashboard key={JSON.stringify([name, tag, platform])} name={name} tag={tag} platform={platform} />
-                </ClientOnly>
-                <p className="px-1 text-xs leading-relaxed text-gray-400">
-                    Sources: <a href="https://developer.riotgames.com/apis#tft-match-v1" className="underline hover:text-gray-200">Riot’s TFT Match API</a> and set catalogs from <a href="https://www.communitydragon.org/" className="underline hover:text-gray-200">CommunityDragon</a>. Catalog entries may be missing for older sets; game patch is the version Riot reported. These are final boards, not turn-by-turn or augment histories, and the sample is not a lifetime record.
-                </p>
+                <Link to="/recap/2026/$platform/$name/$tag" params={{ platform, name, tag }} className="tf-button">2026 Recap</Link>
+            </div>
+            <ClientOnly fallback={<ProfileLoading name={name} tag={tag} />}>
+                <ProfileDashboard key={JSON.stringify([name, tag, platform])} name={name} tag={tag} platform={platform} />
+            </ClientOnly>
+            <p className="px-1 text-xs leading-relaxed text-gray-400">
+                Sources: <a href="https://developer.riotgames.com/apis#tft-match-v1" className="underline hover:text-gray-200">Riot’s TFT Match API</a> and set catalogs from <a href="https://www.communitydragon.org/" className="underline hover:text-gray-200">CommunityDragon</a>. Catalog entries may be missing for older sets; game patch is the version Riot reported. These are final boards, not turn-by-turn or augment histories, and the sample is not a lifetime record.
+            </p>
         </Page>
     );
 }

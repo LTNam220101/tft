@@ -1,0 +1,311 @@
+import { useRef, useState } from "react";
+import { useHydrated } from "@tanstack/react-router";
+import { RecapFrame, RecapSearchLink, recapRegion, recapUrl } from "./RecapFrame";
+import { RecapIcon } from "./RecapIcon";
+import type { ReactNode } from "react";
+import type { PublicRecap, RecapSummary } from "../../convex/yearRecapModel";
+import { catalogLabel, queueLabel, setLabel } from "~/playerStats";
+import { Button, PageHeader, Panel } from "~/ui/primitives";
+
+type Favorite = RecapSummary["units"][number];
+type Comp = RecapSummary["signatureComp"];
+
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const PLACES = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
+const COUNTS = new Intl.NumberFormat("en");
+const RATES = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
+const AVERAGES = new Intl.NumberFormat("en", { maximumFractionDigits: 2, minimumFractionDigits: 1 });
+const DATE = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC" });
+const DATETIME = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium", timeZone: "UTC" });
+const SECTIONS = {
+    placements: "Placements",
+    activity: "Activity",
+    queues: "Queues & sets",
+    boards: "Final boards",
+    coverage: "Yearly data coverage",
+};
+
+function count(value: number) {
+    return COUNTS.format(value);
+}
+
+function games(value: number) {
+    return `${count(value)} ${value === 1 ? "game" : "games"}`;
+}
+
+function duration(seconds: number) {
+    const total = Math.round(seconds);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor(total / 60) % 60;
+    if (hours) return `${count(hours)}h ${minutes}m`;
+    return minutes ? `${minutes}m ${total % 60}s` : `${total}s`;
+}
+
+function RecapDate({ at, time = false }: { at: number; time?: boolean }) {
+    return <time dateTime={new Date(at).toISOString()}>{time ? `${DATETIME.format(at)} UTC` : DATE.format(at)}</time>;
+}
+
+function RecapNav() {
+    return <nav className="tf-panel recap-nav" aria-label="Recap sections">
+        <ul role="list">
+            {Object.entries(SECTIONS).map(([id, label]) => <li key={id}>
+                <a className="tf-nav-link" href={`#${id}`}>{label}</a>
+            </li>)}
+        </ul>
+    </nav>;
+}
+
+function Chapter({ id, children }: { id: keyof typeof SECTIONS; children: ReactNode }) {
+    return <section className="recap-chapter" id={id} tabIndex={-1} aria-labelledby={`${id}-title`}>
+        <h2 id={`${id}-title`}>{SECTIONS[id]}</h2>
+        {children}
+    </section>;
+}
+
+function Metric({ label, value, detail }: { label: string; value: ReactNode; detail?: ReactNode }) {
+    return <div className="tf-panel recap-metric">
+        <dt>{label}</dt>
+        <dd className="recap-metric-value">{value}</dd>
+        {detail && <dd className="recap-caption">{detail}</dd>}
+    </div>;
+}
+
+function BarChart({ labels, values, label, ladder = false, covered = labels.length }: {
+    labels: ReadonlyArray<string>; values: ReadonlyArray<number>; label: string; ladder?: boolean; covered?: number;
+}) {
+    const max = Math.max(1, ...values);
+    return <ol className={`recap-bars${ladder ? " recap-bars--ladder" : ""}`} role="list" aria-label={label}>
+        {labels.map((text, index) => {
+            const value = values[index];
+            const outside = index >= covered;
+            return <li key={text} data-top={ladder && index < 4} data-outside={outside}>
+                <div className="recap-bar-track" aria-hidden="true"><div style={{ height: `${(value / max) * 100}%` }} /></div>
+                <span className="recap-bar-label">
+                    {ladder ? text : <><span aria-hidden="true">{text.slice(0, 3)}</span><span className="sr-only">{text}</span></>}
+                </span>
+                {outside ? <span className="recap-bar-value"><span aria-hidden="true">—</span><span className="sr-only">After snapshot cutoff</span></span>
+                    : <span className="recap-bar-value">{count(value)}<span className="sr-only"> {value === 1 ? "game" : "games"}</span></span>}
+            </li>;
+        })}
+    </ol>;
+}
+
+function Placements({ summary }: { summary: RecapSummary }) {
+    const { games: total, wins, topFour, placementTotal, placements, winStreak, bottomFourStreak, fastestWin, mostDamage } = summary;
+    return <Chapter id="placements">
+        <dl className="recap-metrics">
+            <Metric label="Games recorded" value={count(total)} />
+            <Metric label="Top-four rate" value={RATES.format(topFour / total)} detail={games(topFour)} />
+            <Metric label="Wins" value={count(wins)} detail={`${RATES.format(wins / total)} of games`} />
+            <Metric label="Average place" value={AVERAGES.format(placementTotal / total)} />
+        </dl>
+        <Panel>
+            <h3>Placement distribution</h3>
+            <BarChart labels={PLACES} values={placements} label="Games by placement" ladder />
+            <p className="recap-caption">“Top four” means 1st–4th place as reported by Riot, across all included queues, including Double Up.</p>
+        </Panel>
+        <h3>Match highlights</h3>
+        <dl className="recap-metrics">
+            <Metric label="Longest win streak" value={games(winStreak)} />
+            <Metric label="Longest bottom-four streak" value={games(bottomFourStreak)} />
+            {fastestWin && <Metric label="Fastest win" value={duration(fastestWin.seconds)} detail={<RecapDate at={fastestWin.at} />} />}
+            {mostDamage && <Metric label="Most damage to players" value={count(mostDamage.damage)} detail={<>Place {mostDamage.placement} · <RecapDate at={mostDamage.at} /></>} />}
+        </dl>
+        <p className="recap-caption">Streaks count consecutive recorded games in the selected scope.</p>
+    </Chapter>;
+}
+
+function Activity({ summary, lastIncludedAt }: { summary: RecapSummary; lastIncludedAt: number }) {
+    const { durationSeconds, timedGames, activeDays, busiestDay, firstGameAt, lastGameAt, months } = summary;
+    const cutoff = new Date(lastIncludedAt);
+    const cutoffYear = cutoff.getUTCFullYear();
+    const covered = cutoffYear === 2026 ? cutoff.getUTCMonth() + 1 : cutoffYear > 2026 ? MONTHS.length : 0;
+    return <Chapter id="activity">
+        <dl className="recap-metrics">
+            <Metric label="Days played" value={count(activeDays)} />
+            {timedGames > 0 && <Metric label="Recorded playtime" value={duration(durationSeconds)} detail={`${games(timedGames)} with durations`} />}
+            {busiestDay && <Metric label="Busiest day" value={games(busiestDay.games)} detail={<RecapDate at={Date.parse(busiestDay.date)} />} />}
+        </dl>
+        <Panel>
+            <h3>Matches by month</h3>
+            <BarChart label="Games by month in UTC" labels={MONTHS} values={months} covered={covered} />
+            <p className="recap-caption">Months and days use UTC.{covered < MONTHS.length && " A dash means the month falls after this snapshot's cutoff."}</p>
+        </Panel>
+        {(firstGameAt !== null || lastGameAt !== null) && <p className="recap-caption recap-bookends">
+            {firstGameAt !== null && <span>First recorded match: <RecapDate at={firstGameAt} /></span>}
+            {lastGameAt !== null && <span>Last recorded match: <RecapDate at={lastGameAt} /></span>}
+        </p>}
+    </Chapter>;
+}
+
+function Splits<TRow extends { games: number }>({ rows, getKey, getLabel, total }: {
+    rows: ReadonlyArray<TRow>;
+    getKey: (row: TRow) => string;
+    getLabel: (row: TRow) => string;
+    total: number;
+}) {
+    if (!rows.length) return <p className="recap-caption">No breakdown reported.</p>;
+    return <ul className="recap-splits" role="list">
+        {rows.map(row => <li key={getKey(row)}>
+            <div><span>{getLabel(row)}</span><span>{games(row.games)}</span></div>
+            <div className="recap-split-track" aria-hidden="true"><div style={{ width: `${(row.games / total) * 100}%` }} /></div>
+        </li>)}
+    </ul>;
+}
+
+function QueuesAndSets({ summary }: { summary: RecapSummary }) {
+    const { games: total, queues, sets, patches } = summary;
+    return <Chapter id="queues">
+        <div className="recap-split-grid">
+            <Panel>
+                <h3>Queues</h3>
+                <Splits rows={queues} getKey={row => String(row.queueId)} getLabel={row => queueLabel(row.queueId)} total={total} />
+            </Panel>
+            <Panel>
+                <h3>Sets</h3>
+                <Splits rows={sets} getKey={row => String(row.setKey)} getLabel={row => setLabel(row.setKey)} total={total} />
+            </Panel>
+        </div>
+        {patches.length > 0 && <details className="tf-panel recap-details">
+            <summary>Patch breakdown</summary>
+            <Splits rows={patches} getKey={row => String(row.patch)} getLabel={row => row.patch ?? "Unknown patch"} total={total} />
+        </details>}
+    </Chapter>;
+}
+
+function Favorites({ label, rows, kind }: { label: string; rows: ReadonlyArray<Favorite>; kind: "unit" | "trait" | "item" }) {
+    return <Panel>
+        <h3>{label}</h3>
+        {rows.length ? <ol className="recap-roster" role="list">
+            {rows.map(row => <li key={JSON.stringify([row.setKey, row.id])}>
+                <RecapIcon kind={kind} id={row.id} name={row.name} iconPath={row.iconPath} setKey={row.setKey} />
+                <div>
+                    <strong>{catalogLabel(row.id, row.name)}</strong>
+                    <p className="recap-caption">{setLabel(row.setKey)} · {games(row.games)} · Avg. place {AVERAGES.format(row.avgPlacement)}</p>
+                    {row.threeStars !== undefined && row.threeStars > 0 && <p className="recap-caption">3-star in {games(row.threeStars)}</p>}
+                </div>
+            </li>)}
+        </ol> : <p className="recap-caption">No {label.toLowerCase()} reported on the recorded final boards.</p>}
+    </Panel>;
+}
+
+function Trio({ label, comp, empty }: { label: string; comp: Comp; empty: string }) {
+    return <Panel>
+        <h3>{label}</h3>
+        {comp ? <>
+            <ul className="recap-trio" role="list">
+                {comp.units.map(unit => <li key={unit.id}>
+                    <RecapIcon kind="unit" id={unit.id} name={unit.name} iconPath={unit.iconPath} setKey={comp.setKey} />
+                    <span>{catalogLabel(unit.id, unit.name)}</span>
+                </li>)}
+            </ul>
+            <p className="recap-caption">{setLabel(comp.setKey)} · {games(comp.games)} · Avg. place {AVERAGES.format(comp.avgPlacement)}</p>
+        </> : <p className="recap-caption">{empty}</p>}
+    </Panel>;
+}
+
+function FinalBoards({ summary }: { summary: RecapSummary }) {
+    return <Chapter id="boards">
+        <p className="recap-caption">Your most common units, traits, and items from the boards Riot recorded at the end of each game.</p>
+        <div className="recap-split-grid recap-split-grid--favorites">
+            <Favorites kind="unit" label="Units" rows={summary.units} />
+            <Favorites kind="trait" label="Traits" rows={summary.traits} />
+            <Favorites kind="item" label="Items" rows={summary.items} />
+        </div>
+        <div className="recap-split-grid">
+            <Trio label="Signature trio" comp={summary.signatureComp} empty="No final board reported three distinct equipped units." />
+            <Trio label="Best-performing trio" comp={summary.bestComp} empty="No equipped trio appeared in at least three recorded games." />
+        </div>
+        <p className="recap-caption">Estimated comps group games by the three most-equipped distinct units on the final board in the same set, not by a complete lineup. Best-performing trios need at least three games and are ranked by average placement.</p>
+    </Chapter>;
+}
+
+function ShareLink({ url }: { url: string }) {
+    const input = useRef<HTMLInputElement>(null);
+    const [status, setStatus] = useState("");
+
+    return <Panel id="recap-share" className="recap-share" tabIndex={-1} aria-labelledby="recap-share-title">
+        <h2 id="recap-share-title">Share recap</h2>
+        <label htmlFor="recap-share-url">Public share link</label>
+        <div className="recap-share-row">
+            <input className="tf-input" id="recap-share-url" ref={input} type="url" readOnly value={url} onFocus={event => event.currentTarget.select()} />
+            <Button type="button" onClick={async () => {
+                try {
+                    await navigator.clipboard.writeText(url);
+                    setStatus("Link copied.");
+                } catch {
+                    input.current?.focus();
+                    input.current?.select();
+                    setStatus("Use your device’s copy command to copy the selected link.");
+                }
+            }}>Copy link</Button>
+        </div>
+        <p className="recap-caption" role="status">{status}</p>
+        <p className="recap-caption">This recap is unlisted, not private. Anyone with the link can view it.</p>
+    </Panel>;
+}
+
+function Coverage({ snapshot }: { snapshot: PublicRecap }) {
+    const { through, generatedAt, skipped, summary } = snapshot;
+    return <Chapter id="coverage">
+        <Panel className="recap-coverage">
+            <dl className="recap-facts">
+                <div><dt>Readable matches included</dt><dd>{count(summary.games)}</dd></div>
+                <div><dt>Unavailable matches skipped</dt><dd>{count(skipped)}</dd></div>
+                <div><dt>Match cutoff (exclusive)</dt><dd><RecapDate at={through} time /></dd></div>
+                <div><dt>Snapshot generated</dt><dd><RecapDate at={generatedAt} time /></dd></div>
+            </dl>
+            <p className="recap-caption">The snapshot covers the 2026 matches we could retrieve from <a href="https://developer.riotgames.com/apis#tft-match-v1">Riot’s TFT Match API</a>, including matches saved during earlier runs. Riot’s match history may be incomplete. Dates and cutoff use UTC.</p>
+            <p className="recap-caption">Final boards aren’t replays: they don’t include everything you played or built during a game. Display names and images come from <a href="https://www.communitydragon.org/">CommunityDragon</a> when available.</p>
+        </Panel>
+    </Chapter>;
+}
+
+export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
+    const hydrated = useHydrated();
+    const { platform, name, tag, through, bySet } = snapshot;
+    const [scope, setScope] = useState<string | null>("year");
+    const selected = bySet?.find(set => set.setKey === scope);
+    const summary = selected?.summary ?? snapshot.summary;
+    const lastIncludedAt = through - 1;
+    const hasGames = summary.games > 0;
+    const url = recapUrl(snapshot, hydrated ? window.location.origin : undefined);
+    return <RecapFrame>
+        <PageHeader eyebrow="Teamfight Tactics · 2026 Recap"
+            title={<>{name}<span className="recap-tag">#{tag}</span></>}
+            description={<>{recapRegion(platform)?.label ?? platform.toUpperCase()} · Through <RecapDate at={lastIncludedAt} /></>}
+            actions={<>
+                <RecapSearchLink />
+                <a className="tf-button tf-button--primary" href="#recap-share">Share recap</a>
+            </>} />
+        <div className="recap-dashboard">
+            {hasGames && <RecapNav />}
+            <div className="recap-story">
+                {bySet && bySet.length > 0 && <Panel className="recap-scope" aria-labelledby="recap-scope-title">
+                    <h2 id="recap-scope-title">Statistics scope</h2>
+                    <div className="tf-segment" role="group" aria-labelledby="recap-scope-title">
+                        <button type="button" className="tf-segment-item" aria-pressed={!selected}
+                            onClick={() => setScope("year")}>All 2026</button>
+                        {bySet.map(({ setKey }) => <button key={setKey ?? "unknown"} type="button" className="tf-segment-item"
+                            aria-pressed={selected !== undefined && selected.setKey === setKey}
+                            onClick={() => setScope(setKey)}>{setLabel(setKey)}</button>)}
+                    </div>
+                    <p className="recap-caption" role="status">
+                        {selected ? setLabel(selected.setKey) : "All 2026"} · {games(summary.games)}
+                    </p>
+                </Panel>}
+                {hasGames ? <>
+                    <Placements summary={summary} />
+                    <Activity summary={summary} lastIncludedAt={lastIncludedAt} />
+                    <QueuesAndSets summary={summary} />
+                    <FinalBoards summary={summary} />
+                </> : <Panel className="recap-zero">
+                    <h2>No readable 2026 matches</h2>
+                    <p className="recap-caption">This recap was published, but no readable match results fell within its 2026 window. That does not necessarily mean no games were played.</p>
+                </Panel>}
+                <Coverage snapshot={snapshot} />
+                <ShareLink key={url} url={url} />
+            </div>
+        </div>
+    </RecapFrame>;
+}

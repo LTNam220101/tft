@@ -43,6 +43,9 @@ import type * as vnMeta from "../vnMeta.js";
 import type * as vnMetaAggregate from "../vnMetaAggregate.js";
 import type * as vnMetaModel from "../vnMetaModel.js";
 import type * as vnMetaRiot from "../vnMetaRiot.js";
+import type * as yearRecap from "../yearRecap.js";
+import type * as yearRecapAggregate from "../yearRecapAggregate.js";
+import type * as yearRecapModel from "../yearRecapModel.js";
 
 import type {
   ApiFromModules,
@@ -86,6 +89,9 @@ declare const fullApi: ApiFromModules<{
   vnMetaAggregate: typeof vnMetaAggregate;
   vnMetaModel: typeof vnMetaModel;
   vnMetaRiot: typeof vnMetaRiot;
+  yearRecap: typeof yearRecap;
+  yearRecapAggregate: typeof yearRecapAggregate;
+  yearRecapModel: typeof yearRecapModel;
 }>;
 
 /**
