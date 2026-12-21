@@ -100,7 +100,7 @@ test('aggregates activity, streaks and distinct final-board units with catalog l
     acc.add(loadMatch(first + 86_400_000, 8, { seconds: null, damage: 71 }))
     acc.add(loadMatch(last - 60_000, 6, { units: secondCore, setKey: 'TFTSet19', queueId: 1160 }))
     acc.add(loadMatch(last, 4, { units: secondCore, queueId: 1160 }))
-    const report = acc.finish([{
+    const { summary: report } = acc.finish([{
         setKey: 'TFTSet16', champions: [{ key: 'TFT16_Ahri', name: 'Ahri', iconPath: '/ahri.png' }], items: [], traits: [],
     }])
     assert.deepEqual(report.placements, [2, 0, 0, 1, 0, 1, 0, 1])
@@ -124,14 +124,37 @@ test('aggregates activity, streaks and distinct final-board units with catalog l
 
 test('empty histories and one-off comps cannot acquire fictional records', () => {
     const acc = createRecapAccumulator()
-    const empty = acc.finish([])
+    const { summary: empty, bySet } = acc.finish([])
+    assert.deepEqual(bySet, [])
     assert.equal(empty.firstGameAt, null)
     assert.equal(empty.busiestDay, null)
     assert.deepEqual(empty.units, [])
     acc.add(loadMatch(first, 1, { seconds: null, winSeconds: null }))
-    const single = acc.finish([])
+    const { summary: single } = acc.finish([])
     assert.equal(single.wins, 1)
     assert.equal(single.fastestWin, null)
     assert.equal(single.signatureComp.games, 1)
     assert.equal(single.bestComp, null)
+})
+
+test('whole-year and per-set summaries use the same matches without mixing their stats', () => {
+    const acc = createRecapAccumulator()
+    acc.add(loadMatch(first, 1))
+    acc.add(loadMatch(first + 3_600_000, 8, { setKey: 'TFTSet19', queueId: 1160, units: secondCore, seconds: null }))
+    acc.add(loadMatch(first + 7_200_000, 1))
+    acc.add(loadMatch(last, 4, { setKey: null, units: [] }))
+    const { summary, bySet } = acc.finish([])
+    assert.deepEqual(bySet.map(set => set.setKey), ['TFTSet16', 'TFTSet19', null])
+    const [early, late, unknown] = bySet.map(set => set.summary)
+    assert.equal(summary.games, 4)
+    assert.equal(summary.activeDays, 2)
+    assert.equal(summary.winStreak, 1)
+    assert.deepEqual([early.games, early.wins, early.winStreak, early.durationSeconds], [2, 2, 2, 2800])
+    assert.deepEqual(late.placements, [0, 0, 0, 0, 0, 0, 0, 1])
+    assert.deepEqual(late.queues, [{ queueId: 1160, games: 1 }])
+    assert.equal(late.timedGames, 0)
+    assert.equal(early.signatureComp.setKey, 'TFTSet16')
+    assert.equal(late.signatureComp.setKey, 'TFTSet19')
+    assert.equal(unknown.months[11], 1)
+    assert.equal(unknown.signatureComp, null)
 })

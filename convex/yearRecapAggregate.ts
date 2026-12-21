@@ -5,6 +5,13 @@ import type { RecapMatch, RecapSummary } from './yearRecapModel'
 type Usage = { id: string; setKey: string | null; games: number; placement: number; threeStars: number }
 type Comp = { ids: Array<string>; setKey: string | null; games: number; placement: number }
 type Unit = RecapMatch['units'][number]
+type AssetKind = 'units' | 'traits' | 'items'
+type ResolveAsset = (setKey: string | null, id: string, kind: AssetKind) => { id: string; name?: string; iconPath?: string }
+type Board = { units: Map<string, Unit>; threeStars: Set<string>; traits: Set<string>; trio: Array<string> | null }
+type ScopeAccumulator = {
+    add: (match: RecapMatch, month: number, day: string, board: Board) => void
+    finish: (asset: ResolveAsset) => RecapSummary
+}
 
 function tally<TKey>(counts: Map<TKey, number>, key: TKey) {
     const count = (counts.get(key) ?? 0) + 1
@@ -36,8 +43,7 @@ function breakdown<TKey>(counts: Map<TKey, number>) {
     return [...counts].sort(([a, aGames], [b, bGames]) => bGames - aGames || String(a).localeCompare(String(b)))
 }
 
-// The caller streams unique matches in ascending game time. Only counts and highlights are kept.
-export function createRecapAccumulator() {
+function createScopeAccumulator(): ScopeAccumulator {
     let games = 0, durationSeconds = 0, timedGames = 0, wins = 0, topFour = 0, placementTotal = 0
     let winStreak = 0, bottomFourStreak = 0, consecutiveWins = 0, consecutiveBottomFours = 0
     let firstGameAt: number | null = null, lastGameAt: number | null = null
@@ -51,7 +57,7 @@ export function createRecapAccumulator() {
     const comps = new Map<string, Comp>()
 
     return {
-        add(match: RecapMatch) {
+        add(match, month, day, board) {
             const { at, seconds, placement, setKey, damage } = match
             games++
             placements[placement - 1]++
@@ -74,9 +80,7 @@ export function createRecapAccumulator() {
             bottomFourStreak = Math.max(bottomFourStreak, consecutiveBottomFours)
             firstGameAt ??= at
             lastGameAt = at
-            const date = new Date(at)
-            months[date.getUTCMonth()]++
-            const day = date.toISOString().slice(0, 10)
+            months[month]++
             const dailyGames = tally(days, day)
             if (!busiestDay || dailyGames > busiestDay.games || (dailyGames === busiestDay.games && day < busiestDay.date)) {
                 busiestDay = { date: day, games: dailyGames }
@@ -85,39 +89,21 @@ export function createRecapAccumulator() {
             tally(sets, setKey)
             tally(patches, match.patch)
 
-            const board = new Map<string, Unit>()
-            const threeStars = new Set<string>()
-            for (const unit of match.units) {
-                const current = board.get(unit.id)
-                if (!current || priority(unit, current) < 0) board.set(unit.id, unit)
-                if (unit.tier >= 3) threeStars.add(unit.id)
-            }
-            for (const id of board.keys()) recordUsage(units, id, setKey, placement, threeStars.has(id))
-            for (const id of new Set(match.traits)) recordUsage(traits, id, setKey, placement)
+            for (const id of board.units.keys()) recordUsage(units, id, setKey, placement, board.threeStars.has(id))
+            for (const id of board.traits) recordUsage(traits, id, setKey, placement)
             for (const id of match.items) recordUsage(items, id, setKey, placement)
-            const equipped = [...board.values()].filter(unit => unit.equipped > 0)
-            if (equipped.length < 3) return
-            const ids = equipped.sort(priority).slice(0, 3).map(unit => unit.id).sort()
-            const key = JSON.stringify([setKey, ...ids])
+            if (!board.trio) return
+            const key = JSON.stringify([setKey, ...board.trio])
             let comp = comps.get(key)
             if (!comp) {
-                comp = { ids, setKey, games: 0, placement: 0 }
+                comp = { ids: board.trio, setKey, games: 0, placement: 0 }
                 comps.set(key, comp)
             }
             comp.games++
             comp.placement += placement
         },
-        catalogKeys(): Array<string> {
-            return [...sets.keys()].filter(key => key !== null)
-        },
-        finish(catalogs: Array<MatchCatalog>): RecapSummary {
-            const index = new Map(catalogs.map(catalog => [catalog.setKey, createCatalogIndex(catalog)]))
-            function asset(setKey: string | null, id: string, kind: 'units' | 'traits' | 'items') {
-                const catalog = setKey === null ? undefined : index.get(setKey)
-                const row = kind === 'units' ? catalog?.champions.get(id) : kind === 'traits' ? catalog?.traits.get(id) : catalog?.getItem(id)
-                return { id, ...(row?.name && { name: row.name }), ...(row?.iconPath && { iconPath: row.iconPath }) }
-            }
-            function favorites(counts: Map<string, Usage>, kind: 'units' | 'traits' | 'items') {
+        finish(asset) {
+            function favorites(counts: Map<string, Usage>, kind: AssetKind) {
                 return [...counts.values()].sort((a, b) => favor(a, b) || a.id.localeCompare(b.id)).slice(0, 5)
                     .map(({ id, setKey, games: count, placement, threeStars }) => ({
                         ...asset(setKey, id, kind), setKey, games: count, avgPlacement: placement / count,
@@ -145,6 +131,50 @@ export function createRecapAccumulator() {
                 units: favorites(units, 'units'), traits: favorites(traits, 'traits'), items: favorites(items, 'items'),
                 signatureComp: formatComp(signature), bestComp: formatComp(best),
             }
+        },
+    }
+}
+
+// The caller streams unique matches in ascending game time. Prepare each board once for both scopes.
+export function createRecapAccumulator() {
+    const year = createScopeAccumulator()
+    const sets = new Map<string | null, ScopeAccumulator>()
+    return {
+        add(match: RecapMatch) {
+            let set = sets.get(match.setKey)
+            if (!set) {
+                set = createScopeAccumulator()
+                sets.set(match.setKey, set)
+            }
+
+            const units = new Map<string, Unit>()
+            const threeStars = new Set<string>()
+            for (const unit of match.units) {
+                const current = units.get(unit.id)
+                if (!current || priority(unit, current) < 0) units.set(unit.id, unit)
+                if (unit.tier >= 3) threeStars.add(unit.id)
+            }
+            const equipped = [...units.values()].filter(unit => unit.equipped > 0)
+            const trio = equipped.length < 3 ? null : equipped.sort(priority).slice(0, 3).map(unit => unit.id).sort()
+            const board: Board = { units, threeStars, traits: new Set(match.traits), trio }
+            const date = new Date(match.at)
+            const month = date.getUTCMonth(), day = date.toISOString().slice(0, 10)
+            year.add(match, month, day, board)
+            set.add(match, month, day, board)
+        },
+        catalogKeys() {
+            return [...sets.keys()].filter(key => key !== null)
+        },
+        finish(catalogs: Array<MatchCatalog>) {
+            const index = new Map(catalogs.map(catalog => [catalog.setKey, createCatalogIndex(catalog)]))
+            const asset: ResolveAsset = (setKey, id, kind) => {
+                const catalog = setKey === null ? undefined : index.get(setKey)
+                const row = kind === 'units' ? catalog?.champions.get(id) : kind === 'traits' ? catalog?.traits.get(id) : catalog?.getItem(id)
+                return { id, ...(row?.name && { name: row.name }), ...(row?.iconPath && { iconPath: row.iconPath }) }
+            }
+            const bySet = [...sets].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : a.localeCompare(b, 'en', { numeric: true }))
+                .map(([setKey, set]) => ({ setKey, summary: set.finish(asset) }))
+            return { summary: year.finish(asset), bySet }
         },
     }
 }

@@ -48,6 +48,9 @@
 .recap-nav ul { display: flex; flex-wrap: wrap; gap: .25rem; }
 .recap-nav a { color: var(--tf-text); }
 .recap-story { display: grid; min-width: 0; gap: clamp(1.25rem, 3vw, 2rem); }
+.recap-scope { display: grid; gap: .65rem; }
+.recap-scope .tf-segment { width: fit-content; max-width: 100%; flex-wrap: wrap; }
+.recap-scope .tf-segment-item { flex: none; padding-inline: .75rem; }
 .recap-chapter { display: grid; min-width: 0; gap: .75rem; }
 .recap-chapter, .recap-share { scroll-margin-block-start: var(--recap-anchor-offset); }
 .recap-zero p { margin-block-start: .375rem; }

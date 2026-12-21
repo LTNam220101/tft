@@ -73,14 +73,21 @@ async function begin(ctx: MutationCtx, args: Input): Promise<Id<'tftYearRecaps'>
     const endTime = Math.min(Math.floor(now / 1000), RECAP_END)
     if (current?.status === 'running') return current._id
     const closingYear = endTime === RECAP_END && current?.work.endTime !== RECAP_END
-    if (current?.status === 'ready' && current.snapshot && !closingYear &&
+    const rebuild = current?.status === 'ready' && current.snapshot !== undefined && current.snapshot.bySet === undefined
+    if (current?.status === 'ready' && current.snapshot && !closingYear && !rebuild &&
         now - current.snapshot.generatedAt < REFRESH_MS) return current._id
-    if (!process.env.RIOT_API_KEY?.trim()) throw new ConvexError('The Riot API key is not configured in Convex.')
-    if (await ctx.db.query('tftYearRecaps').withIndex('by_status', q => q.eq('status', 'running')).first()) {
-        throw new ConvexError('Another recap is using the Riot development-key budget. Try again when it finishes.')
-    }
-    const work: RecapWork = current?.status === 'failed' ? { ...current.work, attempts: 0 } : {
-        startedAt: now, endTime, offset: 0, pending: [], more: endTime > RECAP_START, checked: 0, skipped: 0, attempts: 0,
+    let work: RecapWork
+    if (rebuild) {
+        // An older published recap already has every readable match in the cache.
+        work = { ...current.work, startedAt: now, attempts: 0 }
+    } else {
+        if (!process.env.RIOT_API_KEY?.trim()) throw new ConvexError('The Riot API key is not configured in Convex.')
+        if (await ctx.db.query('tftYearRecaps').withIndex('by_status', q => q.eq('status', 'running')).first()) {
+            throw new ConvexError('Another recap is using the Riot development-key budget. Try again when it finishes.')
+        }
+        work = current?.status === 'failed' ? { ...current.work, attempts: 0 } : {
+            startedAt: now, endTime, offset: 0, pending: [], more: endTime > RECAP_START, checked: 0, skipped: 0, attempts: 0,
+        }
     }
     const version = (current?.version ?? 0) + 1
     const state = { status: 'running' as const, work, version, nextAt: now }
@@ -171,7 +178,7 @@ async function summarize(ctx: ActionCtx, id: Id<'tftYearRecaps'>, work: RecapWor
     }
     const setKeys = aggregate.catalogKeys()
     const catalogs = setKeys.length ? await ctx.runQuery(internal.riot.getMatchCatalogs, { setKeys }) : []
-    return { through, skipped: work.skipped, generatedAt: Date.now(), summary: aggregate.finish(catalogs) }
+    return { through, skipped: work.skipped, generatedAt: Date.now(), ...aggregate.finish(catalogs) }
 }
 
 type Step = { matches?: Array<RecapMatch>; puuid?: string; snapshot?: RecapSnapshot }

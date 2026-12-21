@@ -65,6 +65,7 @@ export type RecapSummary = Infer<typeof summary>
 
 export const recapSnapshot = v.object({
     through: v.number(), generatedAt: v.number(), skipped: v.number(), summary,
+    bySet: v.optional(v.array(v.object({ setKey: nullableString, summary }))),
 })
 export type RecapSnapshot = Infer<typeof recapSnapshot>
 

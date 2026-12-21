@@ -22,7 +22,7 @@ const SECTIONS = {
     activity: "Activity",
     queues: "Queues & sets",
     boards: "Final boards",
-    coverage: "Data coverage",
+    coverage: "Yearly data coverage",
 };
 
 function count(value: number) {
@@ -111,7 +111,7 @@ function Placements({ summary }: { summary: RecapSummary }) {
             {fastestWin && <Metric label="Fastest win" value={duration(fastestWin.seconds)} detail={<RecapDate at={fastestWin.at} />} />}
             {mostDamage && <Metric label="Most damage to players" value={count(mostDamage.damage)} detail={<>Place {mostDamage.placement} · <RecapDate at={mostDamage.at} /></>} />}
         </dl>
-        <p className="recap-caption">Streaks count consecutive games in the matches this snapshot could read.</p>
+        <p className="recap-caption">Streaks count consecutive recorded games in the selected scope.</p>
     </Chapter>;
 }
 
@@ -263,7 +263,10 @@ function Coverage({ snapshot }: { snapshot: PublicRecap }) {
 
 export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
     const hydrated = useHydrated();
-    const { platform, name, tag, through, summary } = snapshot;
+    const { platform, name, tag, through, bySet } = snapshot;
+    const [scope, setScope] = useState<string | null>("year");
+    const selected = bySet?.find(set => set.setKey === scope);
+    const summary = selected?.summary ?? snapshot.summary;
     const lastIncludedAt = through - 1;
     const hasGames = summary.games > 0;
     const url = recapUrl(snapshot, hydrated ? window.location.origin : undefined);
@@ -278,6 +281,19 @@ export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
         <div className="recap-dashboard">
             {hasGames && <RecapNav />}
             <div className="recap-story">
+                {bySet && bySet.length > 0 && <Panel className="recap-scope" aria-labelledby="recap-scope-title">
+                    <h2 id="recap-scope-title">Statistics scope</h2>
+                    <div className="tf-segment" role="group" aria-labelledby="recap-scope-title">
+                        <button type="button" className="tf-segment-item" aria-pressed={!selected}
+                            onClick={() => setScope("year")}>All 2026</button>
+                        {bySet.map(({ setKey }) => <button key={setKey ?? "unknown"} type="button" className="tf-segment-item"
+                            aria-pressed={selected !== undefined && selected.setKey === setKey}
+                            onClick={() => setScope(setKey)}>{setLabel(setKey)}</button>)}
+                    </div>
+                    <p className="recap-caption" role="status">
+                        {selected ? setLabel(selected.setKey) : "All 2026"} · {games(summary.games)}
+                    </p>
+                </Panel>}
                 {hasGames ? <>
                     <Placements summary={summary} />
                     <Activity summary={summary} lastIncludedAt={lastIncludedAt} />
