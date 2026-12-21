@@ -24,6 +24,8 @@ import { Route as TraitLadderRouteImport } from './routes/trait-ladder'
 import { Route as MetaVnRouteImport } from './routes/meta.vn'
 import { Route as StatsRankHistoryRouteImport } from './routes/stats_.rank-history'
 import { Route as PlayerNameTagRouteImport } from './routes/player.$name.$tag'
+import { Route as Recap2026IndexRouteImport } from './routes/recap.2026.index'
+import { Route as Recap2026PlatformNameTagRouteImport } from './routes/recap.2026.$platform.$name.$tag'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -100,6 +102,17 @@ const PlayerNameTagRoute = PlayerNameTagRouteImport.update({
   path: '/player/$name/$tag',
   getParentRoute: () => rootRouteImport,
 } as any)
+const Recap2026IndexRoute = Recap2026IndexRouteImport.update({
+  id: '/recap/2026/',
+  path: '/recap/2026/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const Recap2026PlatformNameTagRoute =
+  Recap2026PlatformNameTagRouteImport.update({
+    id: '/recap/2026/$platform/$name/$tag',
+    path: '/recap/2026/$platform/$name/$tag',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -117,6 +130,8 @@ export interface FileRoutesByFullPath {
   '/meta/vn': typeof MetaVnRoute
   '/stats/rank-history': typeof StatsRankHistoryRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
+  '/recap/2026/': typeof Recap2026IndexRoute
+  '/recap/2026/$platform/$name/$tag': typeof Recap2026PlatformNameTagRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -134,6 +149,8 @@ export interface FileRoutesByTo {
   '/meta/vn': typeof MetaVnRoute
   '/stats/rank-history': typeof StatsRankHistoryRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
+  '/recap/2026': typeof Recap2026IndexRoute
+  '/recap/2026/$platform/$name/$tag': typeof Recap2026PlatformNameTagRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -152,6 +169,8 @@ export interface FileRoutesById {
   '/meta/vn': typeof MetaVnRoute
   '/stats_/rank-history': typeof StatsRankHistoryRoute
   '/player/$name/$tag': typeof PlayerNameTagRoute
+  '/recap/2026/': typeof Recap2026IndexRoute
+  '/recap/2026/$platform/$name/$tag': typeof Recap2026PlatformNameTagRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -171,6 +190,8 @@ export interface FileRouteTypes {
     | '/meta/vn'
     | '/stats/rank-history'
     | '/player/$name/$tag'
+    | '/recap/2026/'
+    | '/recap/2026/$platform/$name/$tag'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -188,6 +209,8 @@ export interface FileRouteTypes {
     | '/meta/vn'
     | '/stats/rank-history'
     | '/player/$name/$tag'
+    | '/recap/2026'
+    | '/recap/2026/$platform/$name/$tag'
   id:
     | '__root__'
     | '/'
@@ -205,6 +228,8 @@ export interface FileRouteTypes {
     | '/meta/vn'
     | '/stats_/rank-history'
     | '/player/$name/$tag'
+    | '/recap/2026/'
+    | '/recap/2026/$platform/$name/$tag'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -223,6 +248,8 @@ export interface RootRouteChildren {
   MetaVnRoute: typeof MetaVnRoute
   StatsRankHistoryRoute: typeof StatsRankHistoryRoute
   PlayerNameTagRoute: typeof PlayerNameTagRoute
+  Recap2026IndexRoute: typeof Recap2026IndexRoute
+  Recap2026PlatformNameTagRoute: typeof Recap2026PlatformNameTagRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -332,6 +359,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayerNameTagRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/recap/2026/': {
+      id: '/recap/2026/'
+      path: '/recap/2026'
+      fullPath: '/recap/2026/'
+      preLoaderRoute: typeof Recap2026IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/recap/2026/$platform/$name/$tag': {
+      id: '/recap/2026/$platform/$name/$tag'
+      path: '/recap/2026/$platform/$name/$tag'
+      fullPath: '/recap/2026/$platform/$name/$tag'
+      preLoaderRoute: typeof Recap2026PlatformNameTagRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -351,6 +392,8 @@ const rootRouteChildren: RootRouteChildren = {
   MetaVnRoute: MetaVnRoute,
   StatsRankHistoryRoute: StatsRankHistoryRoute,
   PlayerNameTagRoute: PlayerNameTagRoute,
+  Recap2026IndexRoute: Recap2026IndexRoute,
+  Recap2026PlatformNameTagRoute: Recap2026PlatformNameTagRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

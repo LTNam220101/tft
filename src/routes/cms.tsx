@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState } from 'react'
-import { Page, PageHeader } from '~/ui/primitives'
 import { createFileRoute } from '@tanstack/react-router'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
@@ -8,9 +7,11 @@ import { COLLAB_TRAIT_ID, getChampionSlotCost, getSetLabel } from '../../convex/
 import { getCompRoadmapError } from '../../convex/contentModel'
 import { CompRoadmapEditor } from '../CompRoadmapEditor'
 import { CmsRoleSettings } from '../CmsRoleSettings'
+import { CmsYearRecap } from '../CmsYearRecap'
 import { CmsGoogleAuth } from '../cmsGoogleAuth'
 import type { FormEvent } from 'react'
 import type { ContentEntry, ContentKind, ContentValue } from '../../convex/contentModel'
+import { Page, PageHeader } from '~/ui/primitives'
 import { getImageUrl } from '~/utils'
 
 export const Route = createFileRoute('/cms')({
@@ -65,10 +66,13 @@ function CmsSession({ setKey, signOut }: { setKey: string; signOut: () => void }
             <button type="button" className={secondaryButton} onClick={signOut}>Sign out</button>
         </div>
         {!viewer?.role ? <p role="alert" className="text-sm text-red-300">No CMS access for this account. Verify your email in Clerk and ask an admin to grant access to that address.</p> : <>
-            {viewer.role === 'admin' && <details className="space-y-3 rounded-xl border border-white/10 p-3">
-                <summary className="cursor-pointer px-1 text-sm font-semibold text-amber-300">Manage CMS access</summary>
-                <CmsRoleSettings currentEmail={viewer.email} />
-            </details>}
+            {viewer.role === 'admin' && <>
+                <details className="space-y-3 rounded-xl border border-white/10 p-3">
+                    <summary className="cursor-pointer px-1 text-sm font-semibold text-amber-300">Manage CMS access</summary>
+                    <CmsRoleSettings currentEmail={viewer.email} />
+                </details>
+                <CmsYearRecap key={viewer.email} />
+            </>}
             {builds === undefined ? <p role="status" className="text-sm text-gray-300">Loading content…</p> :
                 <Workspace key={viewer.email} setKey={setKey} builds={builds} />}
         </>}

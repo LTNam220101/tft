@@ -1,0 +1,102 @@
+import { v } from 'convex/values'
+import type { Infer } from 'convex/values'
+
+export const RECAP_START = Date.UTC(2026, 0, 1) / 1000
+export const RECAP_END = Date.UTC(2027, 0, 1) / 1000
+export const RECAP_PAGE_SIZE = 50
+export const RECAP_BATCH_SIZE = 6
+// Space batches to leave headroom in the development key's 100-request/2-minute window.
+export const RECAP_BATCH_DELAY = 10_000
+
+const nullableNumber = v.union(v.number(), v.null())
+const nullableString = v.union(v.string(), v.null())
+
+export const recapMatch = v.object({
+    matchId: v.string(),
+    at: v.number(),
+    seconds: nullableNumber,
+    winSeconds: nullableNumber,
+    setKey: nullableString,
+    queueId: nullableNumber,
+    patch: nullableString,
+    placement: v.number(),
+    damage: nullableNumber,
+    units: v.array(v.object({ id: v.string(), tier: v.number(), equipped: v.number() })),
+    items: v.array(v.string()),
+    traits: v.array(v.string()),
+})
+export type RecapMatch = Infer<typeof recapMatch>
+
+const asset = v.object({ id: v.string(), name: v.optional(v.string()), iconPath: v.optional(v.string()) })
+const usage = v.object({
+    ...asset.fields, setKey: nullableString, games: v.number(), avgPlacement: v.number(), threeStars: v.optional(v.number()),
+})
+const comp = v.union(v.null(), v.object({
+    setKey: nullableString, units: v.array(asset), games: v.number(), avgPlacement: v.number(),
+}))
+
+const summary = v.object({
+    games: v.number(),
+    durationSeconds: v.number(),
+    timedGames: v.number(),
+    wins: v.number(),
+    topFour: v.number(),
+    placementTotal: v.number(),
+    placements: v.array(v.number()),
+    months: v.array(v.number()),
+    activeDays: v.number(),
+    busiestDay: v.union(v.null(), v.object({ date: v.string(), games: v.number() })),
+    firstGameAt: nullableNumber,
+    lastGameAt: nullableNumber,
+    queues: v.array(v.object({ queueId: nullableNumber, games: v.number() })),
+    sets: v.array(v.object({ setKey: nullableString, games: v.number() })),
+    patches: v.array(v.object({ patch: nullableString, games: v.number() })),
+    units: v.array(usage),
+    traits: v.array(usage),
+    items: v.array(usage),
+    signatureComp: comp,
+    bestComp: comp,
+    winStreak: v.number(),
+    bottomFourStreak: v.number(),
+    fastestWin: v.union(v.null(), v.object({ at: v.number(), seconds: v.number() })),
+    mostDamage: v.union(v.null(), v.object({ at: v.number(), damage: v.number(), placement: v.number() })),
+})
+export type RecapSummary = Infer<typeof summary>
+
+export const recapSnapshot = v.object({
+    through: v.number(), generatedAt: v.number(), skipped: v.number(), summary,
+})
+export type RecapSnapshot = Infer<typeof recapSnapshot>
+
+export const recapIdentityArgs = { platform: v.string(), name: v.string(), tag: v.string() }
+
+export const recapWork = v.object({
+    startedAt: v.optional(v.number()),
+    endTime: v.number(),
+    offset: v.number(),
+    pending: v.array(v.string()),
+    more: v.boolean(),
+    checked: v.number(),
+    skipped: v.number(),
+    attempts: v.number(),
+})
+export type RecapWork = Infer<typeof recapWork>
+
+export type RecapProgress = {
+    platform: string
+    name: string
+    tag: string
+    status: 'running' | 'ready' | 'failed'
+    checked: number
+    skipped: number
+    message: string | null
+    hasSnapshot: boolean
+}
+
+export type PublicRecap = { platform: string; name: string; tag: string } & RecapSnapshot
+
+export type PublicRecapResult =
+    | { status: 'published'; recap: PublicRecap }
+    | { status: 'generating'; checked: number; startedAt: number; oldestMatchAt: number | null }
+    | { status: 'failed' }
+    | null

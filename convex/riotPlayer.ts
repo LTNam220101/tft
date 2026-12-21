@@ -1,5 +1,6 @@
 import { ConvexError } from "convex/values";
 import type { RankPoint, TrackedIdentity } from "./rankHistoryModel";
+import type { RecapMatch } from "./yearRecapModel";
 
 // Account-V1 accepts any account on its three clusters; Match-V1 uses the platform's cluster.
 const matchRegions: Record<string, string> = {
@@ -29,12 +30,14 @@ type RiotMatchParticipant = {
     level?: number;
     last_round?: number;
     total_damage_to_players?: number;
+    time_eliminated?: number;
     gold_left?: number;
     units?: Array<RiotMatchUnit>;
     traits?: Array<{ name: string; num_units?: number; style?: number }>;
 };
 type RiotMatchInfo = {
     game_datetime?: number;
+    game_length?: number;
     game_version?: string;
     tft_set_core_name?: string;
     tft_set_number?: number;
@@ -135,7 +138,7 @@ function createRiotClient(apiKey: string, fetchRiot: typeof fetch, timeoutMs?: n
                     throw new RiotResponseError("Riot rate limit reached. Please try again later.", 429, response.headers.get("Retry-After"));
                 case 404:
                     if (policy.notFound === null) return null;
-                    throw new ConvexError(policy.notFound);
+                    throw new RiotResponseError(policy.notFound, 404);
                 default:
                     throw new ConvexError("Riot could not provide the requested TFT data. Please try again later.");
             }
@@ -161,8 +164,12 @@ function createRiotClient(apiKey: string, fetchRiot: typeof fetch, timeoutMs?: n
     };
 }
 
+export function isTftPlatform(platform: string): boolean {
+    return Object.prototype.hasOwnProperty.call(matchRegions, platform);
+}
+
 function riotMatchRegion(platform: string): string {
-    if (!Object.prototype.hasOwnProperty.call(matchRegions, platform)) {
+    if (!isTftPlatform(platform)) {
         throw new ConvexError("Choose a supported TFT platform.");
     }
     return matchRegions[platform];
@@ -182,7 +189,7 @@ function getRiotTftLeagues(get: RiotGet, platform: string, encodedPuuid: string,
 }
 
 const RANK_REQUEST_TIMEOUT_MS = 8_000;
-const MIN_RANK_RETRY_MS = 60_000;
+const MIN_RIOT_RETRY_MS = 60_000;
 const RANK_TIER = /^(IRON|BRONZE|SILVER|GOLD|PLATINUM|EMERALD|DIAMOND|MASTER|GRANDMASTER|CHALLENGER)$/;
 const RANK_DIVISION = /^(I|II|III|IV)$/;
 
@@ -202,11 +209,11 @@ function decodeTftRank(input: unknown): RankPoint["rank"] {
     return rank;
 }
 
-export function riotRankRetryDelay(error: unknown, now: number): number | undefined {
+export function riotRateLimitDelay(error: unknown, now: number): number | undefined {
     if (!(error instanceof RiotResponseError) || error.status !== 429) return undefined;
     const header = error.retryAfter?.trim();
     const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : header ? Date.parse(header) - now : 0;
-    return Math.max(MIN_RANK_RETRY_MS, Number.isSafeInteger(now + delay) ? delay : 0);
+    return Math.max(MIN_RIOT_RETRY_MS, Number.isSafeInteger(now + delay) ? delay : 0);
 }
 
 export function createRankHistoryRiot(apiKey: string, send: typeof fetch = fetch) {
@@ -237,6 +244,70 @@ function getSetKey(info: RiotMatchInfo): string | null {
     const core = /^tftset([1-9][0-9]*)$/i.exec(info.tft_set_core_name?.trim() ?? "");
     if (core) return `TFTSet${core[1]}`;
     return positiveInteger(info.tft_set_number) ? `TFTSet${info.tft_set_number}` : null;
+}
+
+function matchPatch(info: RiotMatchInfo) {
+    return /^(?:version\s+)?(\d+\.\d+)(?:[.\s]|$)/i.exec(info.game_version?.trim() ?? "")?.[1] ?? null;
+}
+
+function matchQueue(info: RiotMatchInfo) {
+    return positiveInteger(info.queue_id) ? info.queue_id : positiveInteger(info.queueId) ? info.queueId : null;
+}
+
+function finiteNumber(value: unknown, min: number) {
+    return typeof value === "number" && Number.isFinite(value) && value >= min ? value : null;
+}
+
+export function createYearRecapRiot(apiKey: string, platform: string, send: typeof fetch = fetch) {
+    const region = riotMatchRegion(platform);
+    const get = createRiotClient(apiKey, send, 8_000);
+    return {
+        async resolve(name: string, tag: string) {
+            const { puuid } = await resolveRiotAccount(get, region, name, tag);
+            if (typeof puuid !== "string") throw new ConvexError("Riot returned an incomplete account.");
+            return puuid;
+        },
+        async list(puuid: string, start: number, count: number, startTime: number, endTime: number): Promise<Array<string>> {
+            const ids = await get<Array<string>>(region,
+                `/tft/match/v1/matches/by-puuid/${encodeURIComponent(puuid)}/ids?start=${start}&count=${count}&startTime=${startTime}&endTime=${endTime}`,
+                { notFound: "Riot could not find TFT history on this platform. Check the selected server." });
+            if (!Array.isArray(ids) || ids.length > count || ids.some(id => typeof id !== "string" || !id)) {
+                throw new ConvexError("Riot returned unreadable TFT match history.");
+            }
+            return ids;
+        },
+        async match(puuid: string, matchId: string, startTime: number, endTime: number): Promise<RecapMatch | "outside" | null> {
+            const match = await get<{ info?: RiotMatchInfo }>(region,
+                `/tft/match/v1/matches/${encodeURIComponent(matchId)}`, { notFound: null });
+            const info = match?.info;
+            if (!info || !positiveInteger(info.game_datetime)) return null;
+            const at = info.game_datetime;
+            if (at < startTime * 1000 || at >= endTime * 1000) return "outside";
+
+            const player = Array.isArray(info.participants) ? info.participants.find(pt => pt.puuid === puuid) : undefined;
+            const placement = player?.placement;
+            if (!player || !positiveInteger(placement) || placement > 8) return null;
+
+            const units: RecapMatch["units"] = [];
+            const items = new Set<string>();
+            for (const unit of player.units ?? []) {
+                if (!unit.character_id) continue;
+                const equipped = unit.itemNames?.length ? unit.itemNames : unit.items?.map(String) ?? [];
+                for (const id of equipped) if (id) items.add(id.toLowerCase());
+                units.push({ id: unit.character_id.toLowerCase(), tier: unit.tier ?? 0, equipped: equipped.length });
+            }
+            const winSeconds = placement === 1 ? finiteNumber(info.game_length, 1) : null;
+            return {
+                matchId, at, placement, units, items: [...items], winSeconds,
+                traits: (player.traits ?? []).filter(trait => trait.name && (trait.style ?? 0) > 0).map(trait => trait.name.toLowerCase()),
+                seconds: finiteNumber(player.time_eliminated, 1) ?? winSeconds,
+                damage: finiteNumber(player.total_damage_to_players, 0),
+                setKey: getSetKey(info),
+                queueId: matchQueue(info),
+                patch: matchPatch(info),
+            };
+        },
+    };
 }
 
 function indexByKey<T extends CatalogRow>(rows: Array<T>) {
@@ -400,8 +471,8 @@ export async function loadPlayerAnalysis(
             id,
             gameDateTime: info.game_datetime ?? 0,
             setKey,
-            patch: /^(?:version\s+)?(\d+\.\d+)(?:[.\s]|$)/i.exec(info.game_version?.trim() ?? "")?.[1] ?? null,
-            queueId: positiveInteger(info.queue_id) ? info.queue_id : positiveInteger(info.queueId) ? info.queueId : null,
+            patch: matchPatch(info),
+            queueId: matchQueue(info),
             player: participants.find(pt => pt.puuid === account.puuid)!,
             participants,
         };

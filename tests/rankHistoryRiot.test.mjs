@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRankHistoryRiot, riotRankRetryDelay } from "../convex/riotPlayer.ts";
+import { createRankHistoryRiot, riotRateLimitDelay } from "../convex/riotPlayer.ts";
 
 const ranked = { queueType: "RANKED_TFT", tier: "EMERALD", rank: "II", leaguePoints: 0 };
 const other = { queueType: "RANKED_TFT_DOUBLE_UP", tier: "MASTER", rank: "I", leaguePoints: 435 };
@@ -61,7 +61,7 @@ test("Riot 429 carries a shared cooldown without an automatic retry", async () =
         });
         await assert.rejects(riot.rank("vn2", "test-puuid"), error => {
             assert.equal(error.data, "Riot rate limit reached. Please try again later.");
-            assert.equal(riotRankRetryDelay(error, now), expected);
+            assert.equal(riotRateLimitDelay(error, now), expected);
             return true;
         });
         assert.equal(calls, 1);
