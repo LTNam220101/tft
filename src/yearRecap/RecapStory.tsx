@@ -10,8 +10,12 @@ import { Button, PageHeader, Panel } from "~/ui/primitives";
 type Favorite = RecapSummary["units"][number];
 type Comp = RecapSummary["signatureComp"];
 type CarryStats = Pick<NonNullable<RecapSummary["carry"]>["units"][number], "setKey" | "games" | "avgPlacement" | "topFour">;
+type Analytics = NonNullable<RecapSummary["analytics"]>;
+type EfficiencyStats = Omit<Analytics["efficiency"]["units"][number], "unit">;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const HOURS = Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, "0")}:00`);
 const PLACES = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
 const COUNTS = new Intl.NumberFormat("en");
 const RATES = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
@@ -23,6 +27,7 @@ const SECTIONS = {
     activity: "Activity",
     queues: "Queues & sets",
     boards: "Final boards",
+    effectiveness: "Units & trio results",
     carry: "Carry & builds",
     endgame: "Endgame playstyle",
     coverage: "Yearly data coverage",
@@ -95,6 +100,7 @@ function BarChart({ labels, values, label, ladder = false, covered = labels.leng
 
 function Placements({ summary }: { summary: RecapSummary }) {
     const { games: total, wins, topFour, placementTotal, placements, winStreak, bottomFourStreak, fastestWin, mostDamage } = summary;
+    const records = summary.analytics?.records;
     return <Chapter id="placements">
         <dl className="recap-metrics">
             <Metric label="Games recorded" value={count(total)} />
@@ -111,15 +117,91 @@ function Placements({ summary }: { summary: RecapSummary }) {
         <dl className="recap-metrics">
             <Metric label="Longest win streak" value={games(winStreak)} />
             <Metric label="Longest bottom-four streak" value={games(bottomFourStreak)} />
+            {records && <>
+                <Metric label="Longest top-four streak" value={games(records.topFourStreak)} />
+                <Metric label="Longest play-day streak" value={`${count(records.playDayStreak)} ${records.playDayStreak === 1 ? "day" : "days"}`} detail="Consecutive play dates in Vietnam (UTC+7)" />
+                {records.longestGame && <Metric label="Longest recorded game" value={duration(records.longestGame.seconds)} detail={<>Time played · <RecapDate at={records.longestGame.at} /></>} />}
+            </>}
             {fastestWin && <Metric label="Fastest win" value={duration(fastestWin.seconds)} detail={<RecapDate at={fastestWin.at} />} />}
             {mostDamage && <Metric label="Most damage to players" value={count(mostDamage.damage)} detail={<>Place {mostDamage.placement} · <RecapDate at={mostDamage.at} /></>} />}
         </dl>
-        <p className="recap-caption">Streaks count consecutive recorded games in the selected scope.</p>
+        <p className="recap-caption">Placement streaks count consecutive recorded games in the selected scope.</p>
+        {!records && <p className="recap-caption">Top-four and play-day streaks and the longest game are unavailable in this snapshot.</p>}
     </Chapter>;
 }
 
+function MonthlyPerformance({ monthly }: { monthly: Analytics["monthly"] }) {
+    return <Panel>
+        <h3>Monthly performance</h3>
+        <p className="recap-caption">Months with recorded games, grouped by match date in UTC.</p>
+        <table className="recap-monthly">
+            <caption className="sr-only">Monthly performance in UTC</caption>
+            <thead><tr>
+                <th scope="col">Month</th>
+                <th scope="col">Games</th>
+                <th scope="col">Avg. place</th>
+                <th scope="col">Top-four rate</th>
+                <th scope="col">Win rate</th>
+            </tr></thead>
+            <tbody>
+                {monthly.map(row => <tr key={row.month}>
+                    <th scope="row">{MONTHS[row.month]}</th>
+                    <td>{count(row.games)}</td>
+                    <td>{AVERAGES.format(row.placementTotal / row.games)}</td>
+                    <td>{RATES.format(row.topFour / row.games)}</td>
+                    <td>{RATES.format(row.wins / row.games)}</td>
+                </tr>)}
+            </tbody>
+        </table>
+    </Panel>;
+}
+
+function VietnamHeatmap({ heatmap }: { heatmap: Analytics["heatmap"] }) {
+    let peak = 0;
+    let peakSlot = 0;
+    let otherPeakSlots = 0;
+    for (let slot = 0; slot < heatmap.length; slot++) {
+        const value = heatmap[slot];
+        if (value > peak) {
+            peak = value;
+            peakSlot = slot;
+            otherPeakSlots = 0;
+        } else if (value === peak) {
+            otherPeakSlots++;
+        }
+    }
+
+    return <Panel>
+        <h3>Vietnam playtime heatmap</h3>
+        <p className="recap-caption">Game counts by weekday and hour in Vietnam (UTC+7). Brighter cells mean more games, and bold counts mark the peak. Scroll sideways if needed to see all 24 hours.</p>
+        <p className="recap-heatmap-peak">
+            <strong>Busiest: {WEEKDAYS[Math.floor(peakSlot / HOURS.length)]} at {HOURS[peakSlot % HOURS.length]}</strong>
+            {" · "}{games(peak)}
+            {otherPeakSlots > 0 && ` · Tied with ${count(otherPeakSlots)} other ${otherPeakSlots === 1 ? "slot" : "slots"}`}
+        </p>
+        <div className="recap-heatmap-scroll" role="region" aria-label="Scrollable Vietnam playtime table" tabIndex={0}>
+            <table className="recap-heatmap">
+                <caption className="sr-only">Game counts by weekday and hour in Vietnam (UTC+7)</caption>
+                <thead><tr>
+                    <th scope="col">Day</th>
+                    {HOURS.map(hour => <th scope="col" key={hour}>{hour}</th>)}
+                </tr></thead>
+                <tbody>
+                    {WEEKDAYS.map((day, weekday) => <tr key={day}>
+                        <th scope="row"><span aria-hidden="true">{day.slice(0, 3)}</span><span className="sr-only">{day}</span></th>
+                        {HOURS.map((hour, hourIndex) => {
+                            const value = heatmap[weekday * HOURS.length + hourIndex];
+                            return <td key={hour} data-intensity={value === peak ? "peak" : Math.ceil(value * 4 / peak)}>{count(value)}</td>;
+                        })}
+                    </tr>)}
+                </tbody>
+            </table>
+        </div>
+    </Panel>;
+}
+
 function Activity({ summary, lastIncludedAt }: { summary: RecapSummary; lastIncludedAt: number }) {
-    const { durationSeconds, timedGames, activeDays, busiestDay, firstGameAt, lastGameAt, months } = summary;
+    const { durationSeconds, timedGames, activeDays, busiestDay, firstGameAt, lastGameAt, months, analytics } = summary;
     const cutoff = new Date(lastIncludedAt);
     const cutoffYear = cutoff.getUTCFullYear();
     const covered = cutoffYear === 2026 ? cutoff.getUTCMonth() + 1 : cutoffYear > 2026 ? MONTHS.length : 0;
@@ -134,6 +216,10 @@ function Activity({ summary, lastIncludedAt }: { summary: RecapSummary; lastIncl
             <BarChart label="Games by month in UTC" labels={MONTHS} values={months} covered={covered} />
             <p className="recap-caption">Months and days use UTC.{covered < MONTHS.length && " A dash means the month falls after this snapshot's cutoff."}</p>
         </Panel>
+        {analytics ? <>
+            <MonthlyPerformance monthly={analytics.monthly} />
+            <VietnamHeatmap heatmap={analytics.heatmap} />
+        </> : <p className="recap-caption">Monthly performance and the Vietnam playtime heatmap are unavailable in this snapshot.</p>}
         {(firstGameAt !== null || lastGameAt !== null) && <p className="recap-caption recap-bookends">
             {firstGameAt !== null && <span>First recorded match: <RecapDate at={firstGameAt} /></span>}
             {lastGameAt !== null && <span>Last recorded match: <RecapDate at={lastGameAt} /></span>}
@@ -220,6 +306,56 @@ function FinalBoards({ summary }: { summary: RecapSummary }) {
             <Trio label="Best-performing trio" comp={summary.bestComp} empty="No equipped trio appeared in at least three recorded games." />
         </div>
         <p className="recap-caption">Estimated comps group games by the three most-equipped distinct units on the final board in the same set, not by a complete lineup. Best-performing trios need at least three games and are ranked by average placement.</p>
+    </Chapter>;
+}
+
+function EffectivenessResult({ row, showSet }: { row: EfficiencyStats; showSet: boolean }) {
+    return <>
+        <p className="recap-caption">{showSet && `${setLabel(row.setKey)} · `}{games(row.games)} · Avg. place {AVERAGES.format(row.avgPlacement)}</p>
+        <p className="recap-caption">Top four: {count(row.topFour)} ({RATES.format(row.topFour / row.games)}) · Wins: {count(row.wins)} ({RATES.format(row.wins / row.games)})</p>
+    </>;
+}
+
+function Effectiveness({ summary, showSet }: { summary: RecapSummary; showSet: boolean }) {
+    const efficiency = summary.analytics?.efficiency;
+    return <Chapter id="effectiveness">
+        {efficiency ? <>
+            <p className="recap-caption">Up to five units and five estimated trios, each ranked by highest top-four rate, then better average placement, then more games. Results describe games where they appeared, not their individual impact.</p>
+            <div className="recap-split-grid">
+                <Panel>
+                    <h3>Best-performing units</h3>
+                    <p className="recap-caption recap-ranking-note">At least five games with the unit on the final board. Multiple copies count once per game.</p>
+                    {efficiency.units.length ? <ol className="recap-roster recap-roster--ranked" role="list">
+                        {efficiency.units.map((row, index) => <li key={JSON.stringify([row.setKey, row.unit.id])}>
+                            <span className="recap-rank" aria-hidden="true">{index + 1}.</span>
+                            <RecapIcon kind="unit" {...row.unit} setKey={row.setKey} />
+                            <div>
+                                <strong>{catalogLabel(row.unit.id, row.unit.name)}</strong>
+                                <EffectivenessResult row={row} showSet={showSet} />
+                            </div>
+                        </li>)}
+                    </ol> : <p className="recap-caption">No unit met the five-game minimum.</p>}
+                </Panel>
+                <Panel>
+                    <h3>Best-performing estimated trios</h3>
+                    <p className="recap-caption recap-ranking-note">At least three games with the same three most-equipped distinct units on the final board in the same TFT set. A trio is not a full lineup.</p>
+                    {efficiency.trios.length ? <ol className="recap-roster recap-roster--ranked" role="list">
+                        {efficiency.trios.map((row, index) => <li key={JSON.stringify([row.setKey, row.units.map(unit => unit.id)])}>
+                            <span className="recap-rank" aria-hidden="true">{index + 1}.</span>
+                            <div>
+                                <ul className="recap-build-items" role="list" aria-label="Trio units">
+                                    {row.units.map(unit => <li key={unit.id}>
+                                        <RecapIcon kind="unit" {...unit} setKey={row.setKey} />
+                                        <strong>{catalogLabel(unit.id, unit.name)}</strong>
+                                    </li>)}
+                                </ul>
+                                <EffectivenessResult row={row} showSet={showSet} />
+                            </div>
+                        </li>)}
+                    </ol> : <p className="recap-caption">No estimated trio met the three-game minimum.</p>}
+                </Panel>
+            </div>
+        </> : <Panel><p className="recap-caption">Unit and trio effectiveness rankings are unavailable in this snapshot.</p></Panel>}
     </Chapter>;
 }
 
@@ -404,6 +540,7 @@ export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
                     <Activity summary={summary} lastIncludedAt={lastIncludedAt} />
                     <QueuesAndSets summary={summary} />
                     <FinalBoards summary={summary} />
+                    <Effectiveness summary={summary} showSet={!selected} />
                     <CarryAndBuilds summary={summary} showSet={!selected} />
                     <EndgamePlaystyle summary={summary} />
                 </> : <Panel className="recap-zero">

@@ -57,6 +57,21 @@ const endgame = v.object({
     goldOnLoss: v.union(v.null(), v.object({ games: v.number(), total: v.number(), max: v.number() })),
 })
 
+const performance = { ...carryResult, wins: v.number() }
+const analytics = v.object({
+    monthly: v.array(v.object({ month: v.number(), games: v.number(), placementTotal: v.number(), topFour: v.number(), wins: v.number() })),
+    heatmap: v.array(v.number()),
+    records: v.object({
+        topFourStreak: v.number(),
+        playDayStreak: v.number(),
+        longestGame: v.union(v.null(), v.object({ at: v.number(), seconds: v.number() })),
+    }),
+    efficiency: v.object({
+        units: v.array(v.object({ unit: asset, ...performance })),
+        trios: v.array(v.object({ units: v.array(asset), ...performance })),
+    }),
+})
+
 const summary = v.object({
     games: v.number(),
     durationSeconds: v.number(),
@@ -84,6 +99,7 @@ const summary = v.object({
     mostDamage: v.union(v.null(), v.object({ at: v.number(), damage: v.number(), placement: v.number() })),
     carry: v.optional(carry),
     endgame: v.optional(endgame),
+    analytics: v.optional(analytics),
 })
 export type RecapSummary = Infer<typeof summary>
 

@@ -338,7 +338,7 @@ export const saveStep = internalMutation({
     },
 })
 
-async function summarize(ctx: ActionCtx, id: Id<'tftYearRecaps'>, work: RecapWork): Promise<RecapSnapshot> {
+async function summarize(ctx: ActionCtx, id: Id<'tftYearRecaps'>, work: Pick<RecapWork, 'endTime' | 'skipped'>): Promise<RecapSnapshot> {
     const aggregate = createRecapAccumulator()
     const through = work.endTime * 1000
     let cursor: string | null = null
@@ -354,6 +354,63 @@ async function summarize(ctx: ActionCtx, id: Id<'tftYearRecaps'>, work: RecapWor
     const catalogs = setKeys.length ? await ctx.runQuery(internal.riot.getMatchCatalogs, { setKeys }) : []
     return { through, skipped: work.skipped, generatedAt: Date.now(), ...aggregate.finish(catalogs) }
 }
+
+function hasAnalytics(snapshot: RecapSnapshot) {
+    return snapshot.summary.analytics !== undefined && snapshot.bySet?.every(set => set.summary.analytics !== undefined) === true
+}
+
+export const scheduleAnalyticsRebuild = internalMutation({
+    args: { cursor: v.optional(v.string()) },
+    handler: async (ctx, { cursor }): Promise<{ scheduled: number; hasMore: boolean }> => {
+        const page = await ctx.db.query('tftYearRecaps').paginate({ cursor: cursor ?? null, numItems: BACKFILL_QUEUE_PAGE_SIZE })
+        let scheduled = 0
+        for (const { _id: id, snapshot } of page.page) {
+            if (!snapshot || !snapshot.summary.games || hasAnalytics(snapshot)) continue
+            await ctx.scheduler.runAfter(0, internal.yearRecap.rebuildAnalytics, { id, through: snapshot.through })
+            scheduled++
+        }
+        if (!page.isDone) {
+            await ctx.scheduler.runAfter(0, internal.yearRecap.scheduleAnalyticsRebuild, { cursor: page.continueCursor })
+        }
+        return { scheduled, hasMore: !page.isDone }
+    },
+})
+
+type AnalyticsWriteResult = 'updated' | 'unchanged' | 'cache-mismatch'
+
+export const saveAnalytics = internalMutation({
+    args: { id: v.id('tftYearRecaps'), computed: recapSnapshot },
+    handler: async ({ db }, { id, computed }): Promise<AnalyticsWriteResult> => {
+        const current = (await db.get('tftYearRecaps', id))?.snapshot
+        if (!current || current.through !== computed.through || hasAnalytics(current)) return 'unchanged'
+        if (!computed.bySet || current.summary.games !== computed.summary.games) return 'cache-mismatch'
+        const computedSets = new Map(computed.bySet.map(set => [set.setKey, set.summary]))
+        const bySet = []
+        if (current.bySet) {
+            if (current.bySet.length !== computedSets.size) return 'cache-mismatch'
+            for (const set of current.bySet) {
+                const rebuilt = computedSets.get(set.setKey)
+                if (!rebuilt || rebuilt.games !== set.summary.games) return 'cache-mismatch'
+                bySet.push({ ...set, summary: { ...set.summary, analytics: rebuilt.analytics } })
+            }
+        }
+        // Patch only analytics on the latest snapshot; leave collection progress and other stats alone.
+        await db.patch('tftYearRecaps', id, { snapshot: {
+            ...current,
+            summary: { ...current.summary, analytics: computed.summary.analytics },
+            bySet: current.bySet ? bySet : computed.bySet,
+        } })
+        return 'updated'
+    },
+})
+
+export const rebuildAnalytics = internalAction({
+    args: { id: v.id('tftYearRecaps'), through: v.number() },
+    handler: async (ctx, { id, through }): Promise<AnalyticsWriteResult> => {
+        const computed = await summarize(ctx, id, { endTime: through / 1000, skipped: 0 })
+        return ctx.runMutation(internal.yearRecap.saveAnalytics, { id, computed })
+    },
+})
 
 type DetailUpdate = { matchId: string; details: RecapMatchDetails }
 type Step = { matches?: Array<RecapMatch>; details?: Array<DetailUpdate>; puuid?: string; snapshot?: RecapSnapshot }
@@ -402,8 +459,8 @@ async function backfillStep(ctx: ActionCtx, row: Doc<'tftYearRecaps'>, backfill:
                 throw new ConvexError('Cached matches no longer match the published recap; the published snapshot was not changed.')
             }
             // Do not change the old recap cutoff, coverage, or cached annual/per-set metrics.
-            const stats = ({ carry, endgame }: RecapSnapshot['summary']) => ({
-                ...(carry && { carry }), ...(endgame && { endgame }),
+            const stats = ({ carry, endgame, analytics }: RecapSnapshot['summary']) => ({
+                ...(carry && { carry }), ...(endgame && { endgame }), ...(analytics && { analytics }),
             })
             const bySet = new Map(enriched.bySet?.map(set => [set.setKey, set.summary]))
             step.snapshot = {
