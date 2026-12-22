@@ -22,9 +22,10 @@ function fixture() {
     const calls = []
     const details = {
         start: board({ units: [
-            { character_id: 'TFT16_Ahri', tier: 3, itemNames: ['TFT_Item_HextechGunblade'], items: [17] },
+            { character_id: 'TFT16_Ahri', tier: 3, itemNames: ['TFT_Item_HextechGunblade', 'TFT_Item_Deathblade', 'TFT_Item_Deathblade'], items: [17] },
             { character_id: 'TFT16_Ahri', tier: 1, items: [17] },
-        ], traits: [{ name: 'TFT16_Arcana', style: 2 }, { name: 'TFT16_Unlit', style: 0 }], total_damage_to_players: 72 }),
+        ], traits: [{ name: 'TFT16_Arcana', style: 2 }, { name: 'TFT16_Unlit', style: 0 }], total_damage_to_players: 72,
+            level: 8, last_round: 29, gold_left: 0 }),
         end: board({ at: last, placement: 1, time_eliminated: undefined }),
         old: board({ at: first - 1 }),
         future: board({ at: last + 1 }),
@@ -68,8 +69,10 @@ test('recap uses only the requested player and the half-open UTC year', async ()
     assert.deepEqual(await match('start'), {
         matchId: 'start', at: first, placement: 5, seconds: 1517.25, winSeconds: null, damage: 72,
         setKey: 'TFTSet16', queueId: 1100, patch: '16.5', traits: ['tft16_arcana'],
-        units: [{ id: 'tft16_ahri', tier: 3, equipped: 1 }, { id: 'tft16_ahri', tier: 1, equipped: 1 }],
-        items: ['tft_item_hextechgunblade', '17'],
+        units: [{ id: 'tft16_ahri', tier: 3, equipped: 3 }, { id: 'tft16_ahri', tier: 1, equipped: 1 }],
+        items: ['tft_item_hextechgunblade', 'tft_item_deathblade', '17'],
+        details: { loadouts: [{ id: 'tft16_ahri', itemIds: ['tft_item_hextechgunblade', 'tft_item_deathblade', 'tft_item_deathblade'] }],
+            level: 8, lastRound: 29, goldLeft: 0 },
     })
     assert.equal((await match('end')).winSeconds, 2300.75)
     for (const id of ['old', 'future']) assert.equal(await match(id), 'outside')

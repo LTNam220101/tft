@@ -12,6 +12,14 @@ export const RECAP_BATCH_DELAY = 10_000
 const nullableNumber = v.union(v.number(), v.null())
 const nullableString = v.union(v.string(), v.null())
 
+export const recapMatchDetails = v.union(v.null(), v.object({
+    loadouts: v.union(v.null(), v.array(v.object({ id: v.string(), itemIds: v.array(v.string()) }))),
+    level: nullableNumber,
+    lastRound: nullableNumber,
+    goldLeft: nullableNumber,
+}))
+export type RecapMatchDetails = Infer<typeof recapMatchDetails>
+
 export const recapMatch = v.object({
     matchId: v.string(),
     at: v.number(),
@@ -25,6 +33,7 @@ export const recapMatch = v.object({
     units: v.array(v.object({ id: v.string(), tier: v.number(), equipped: v.number() })),
     items: v.array(v.string()),
     traits: v.array(v.string()),
+    details: v.optional(recapMatchDetails),
 })
 export type RecapMatch = Infer<typeof recapMatch>
 
@@ -35,6 +44,18 @@ const usage = v.object({
 const comp = v.union(v.null(), v.object({
     setKey: nullableString, units: v.array(asset), games: v.number(), avgPlacement: v.number(),
 }))
+
+const carryResult = { setKey: nullableString, games: v.number(), avgPlacement: v.number(), topFour: v.number() }
+const carry = v.object({
+    gamesWithBoards: v.number(),
+    units: v.array(v.object({ ...asset.fields, ...carryResult })),
+    builds: v.array(v.object({ unit: asset, items: v.array(asset), ...carryResult })),
+})
+const endgame = v.object({
+    levels: v.array(v.object({ level: v.number(), games: v.number() })),
+    eliminationRounds: v.array(v.object({ round: v.number(), games: v.number() })),
+    goldOnLoss: v.union(v.null(), v.object({ games: v.number(), total: v.number(), max: v.number() })),
+})
 
 const summary = v.object({
     games: v.number(),
@@ -61,6 +82,8 @@ const summary = v.object({
     bottomFourStreak: v.number(),
     fastestWin: v.union(v.null(), v.object({ at: v.number(), seconds: v.number() })),
     mostDamage: v.union(v.null(), v.object({ at: v.number(), damage: v.number(), placement: v.number() })),
+    carry: v.optional(carry),
+    endgame: v.optional(endgame),
 })
 export type RecapSummary = Infer<typeof summary>
 
@@ -81,6 +104,7 @@ export const recapWork = v.object({
     checked: v.number(),
     skipped: v.number(),
     attempts: v.number(),
+    backfill: v.optional(v.object({ cursor: nullableString, expectedGames: v.number() })),
 })
 export type RecapWork = Infer<typeof recapWork>
 

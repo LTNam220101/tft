@@ -258,6 +258,10 @@ function finiteNumber(value: unknown, min: number) {
     return typeof value === "number" && Number.isFinite(value) && value >= min ? value : null;
 }
 
+function nonNegativeInteger(value: number | undefined) {
+    return value === 0 || positiveInteger(value) ? value : null;
+}
+
 export function createYearRecapRiot(apiKey: string, platform: string, send: typeof fetch = fetch) {
     const region = riotMatchRegion(platform);
     const get = createRiotClient(apiKey, send, 8_000);
@@ -290,11 +294,20 @@ export function createYearRecapRiot(apiKey: string, platform: string, send: type
 
             const units: RecapMatch["units"] = [];
             const items = new Set<string>();
+            const loadouts = player.units ? new Array<{ id: string; itemIds: Array<string> }>() : null;
             for (const unit of player.units ?? []) {
                 if (!unit.character_id) continue;
-                const equipped = unit.itemNames?.length ? unit.itemNames : unit.items?.map(String) ?? [];
-                for (const id of equipped) if (id) items.add(id.toLowerCase());
-                units.push({ id: unit.character_id.toLowerCase(), tier: unit.tier ?? 0, equipped: equipped.length });
+                const id = unit.character_id.toLowerCase();
+                const equipped = unit.itemNames?.length ? unit.itemNames : unit.items ?? [];
+                const itemIds = equipped.length >= 3 ? new Array<string>() : null;
+                for (const item of equipped) {
+                    const itemId = typeof item === "number" ? String(item) : item.toLowerCase();
+                    if (!itemId) continue;
+                    items.add(itemId);
+                    if (itemId !== "0") itemIds?.push(itemId);
+                }
+                units.push({ id, tier: unit.tier ?? 0, equipped: equipped.length });
+                if (itemIds && itemIds.length >= 3) loadouts?.push({ id, itemIds });
             }
             const winSeconds = placement === 1 ? finiteNumber(info.game_length, 1) : null;
             return {
@@ -305,6 +318,12 @@ export function createYearRecapRiot(apiKey: string, platform: string, send: type
                 setKey: getSetKey(info),
                 queueId: matchQueue(info),
                 patch: matchPatch(info),
+                details: {
+                    loadouts,
+                    level: positiveInteger(player.level) ? player.level : null,
+                    lastRound: positiveInteger(player.last_round) ? player.last_round : null,
+                    goldLeft: nonNegativeInteger(player.gold_left),
+                },
             };
         },
     };
