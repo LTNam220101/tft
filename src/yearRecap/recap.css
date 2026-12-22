@@ -107,10 +107,11 @@
 .recap-details[open] summary { margin-block-end: .75rem; }
 
 .recap-roster { display: grid; gap: .625rem; }
-.recap-roster li { display: flex; align-items: center; gap: .625rem; min-width: 0; }
-.recap-roster li + li { padding-block-start: .625rem; border-top: 1px solid var(--tf-border); }
-.recap-roster li strong { font-size: .875rem; }
-.recap-roster li > div { min-width: 0; }
+.recap-roster > li { display: flex; align-items: center; gap: .625rem; min-width: 0; }
+.recap-roster > li + li { padding-block-start: .625rem; border-top: 1px solid var(--tf-border); }
+.recap-roster > li strong { font-size: .875rem; }
+.recap-roster > li > div { min-width: 0; }
+.recap-roster--builds > li { align-items: flex-start; }
 .recap-roster-icon {
     position: relative;
     display: grid;
@@ -124,6 +125,15 @@
     background: var(--tf-recessed);
     color: var(--tf-muted);
 }
+
+.recap-build-items { display: flex; flex-wrap: wrap; gap: .375rem .75rem; margin-block-start: .375rem; }
+.recap-build-items li { display: flex; align-items: center; gap: .375rem; min-width: 0; font-size: .75rem; }
+.recap-build-items .recap-roster-icon { width: 1.625rem; height: 1.625rem; }
+
+.recap-level-sample { margin-block-start: .75rem; }
+.recap-finish { display: grid; gap: .75rem; }
+.recap-finish h4 { margin-block-end: .375rem; font-size: .875rem; font-weight: 650; }
+.recap-round { font-weight: 750; font-variant-numeric: tabular-nums; }
 
 .recap-trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin-block-end: .75rem; }
 .recap-trio li {
@@ -142,6 +152,7 @@
 .recap-facts > div { min-width: 0; padding: .625rem .75rem; border-radius: var(--tf-control-radius); background: var(--tf-recessed); }
 .recap-facts dt { color: var(--tf-muted); font-size: .75rem; }
 .recap-facts dd { margin-block-start: .125rem; color: var(--tf-text); font-size: .875rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.recap-facts.recap-gold { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-block: .375rem; }
 .recap-coverage a { color: var(--tf-text); text-decoration: underline; text-underline-offset: .17em; }
 .recap-coverage a:hover { color: var(--tf-accent-hover); }
 .recap-share h2 { margin-block-end: .625rem; }

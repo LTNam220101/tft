@@ -9,6 +9,7 @@ import { Button, PageHeader, Panel } from "~/ui/primitives";
 
 type Favorite = RecapSummary["units"][number];
 type Comp = RecapSummary["signatureComp"];
+type CarryStats = Pick<NonNullable<RecapSummary["carry"]>["units"][number], "setKey" | "games" | "avgPlacement" | "topFour">;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const PLACES = ["1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th"];
@@ -22,6 +23,8 @@ const SECTIONS = {
     activity: "Activity",
     queues: "Queues & sets",
     boards: "Final boards",
+    carry: "Carry & builds",
+    endgame: "Endgame playstyle",
     coverage: "Yearly data coverage",
 };
 
@@ -220,6 +223,108 @@ function FinalBoards({ summary }: { summary: RecapSummary }) {
     </Chapter>;
 }
 
+function CarryResult({ row, showSet }: { row: CarryStats; showSet: boolean }) {
+    return <p className="recap-caption">
+        {showSet && `${setLabel(row.setKey)} · `}{games(row.games)} · Avg. place {AVERAGES.format(row.avgPlacement)} · Top four: {count(row.topFour)} ({RATES.format(row.topFour / row.games)})
+    </p>;
+}
+
+function CarryAndBuilds({ summary, showSet }: { summary: RecapSummary; showSet: boolean }) {
+    const { carry } = summary;
+    if (!carry) return <Chapter id="carry">
+        <Panel><p className="recap-caption">No final-board loadout data is available (0 of {games(summary.games)}).</p></Panel>
+    </Chapter>;
+
+    return <Chapter id="carry">
+        <p className="recap-caption">Final-board loadout data: {count(carry.gamesWithBoards)} of {games(summary.games)}.</p>
+        {carry.units.length ? <>
+            <p className="recap-caption">Fully equipped means at least three items on the final board. Builds group the same unit and exact item combination. Results describe games where they appeared, not how much damage they dealt.</p>
+            <div className="recap-split-grid">
+                <Panel>
+                    <h3>Most-played fully equipped units</h3>
+                    <ol className="recap-roster" role="list">
+                        {carry.units.map(row => <li key={JSON.stringify([row.setKey, row.id])}>
+                            <RecapIcon kind="unit" id={row.id} name={row.name} iconPath={row.iconPath} setKey={row.setKey} />
+                            <div>
+                                <strong>{catalogLabel(row.id, row.name)}</strong>
+                                <CarryResult row={row} showSet={showSet} />
+                            </div>
+                        </li>)}
+                    </ol>
+                </Panel>
+                <Panel>
+                    <h3>Most common exact builds</h3>
+                    <ol className="recap-roster recap-roster--builds" role="list">
+                        {carry.builds.map(row => <li key={JSON.stringify([row.setKey, row.unit.id, row.items.map(item => item.id)])}>
+                            <RecapIcon kind="unit" {...row.unit} setKey={row.setKey} />
+                            <div>
+                                <strong>{catalogLabel(row.unit.id, row.unit.name)}</strong>
+                                <CarryResult row={row} showSet={showSet} />
+                                <ul className="recap-build-items" role="list" aria-label="Items">
+                                    {row.items.map((item, index) => <li key={index}>
+                                        <RecapIcon kind="item" {...item} setKey={row.setKey} />
+                                        <span>{catalogLabel(item.id, item.name)}</span>
+                                    </li>)}
+                                </ul>
+                            </div>
+                        </li>)}
+                    </ol>
+                </Panel>
+            </div>
+        </> : <Panel><p className="recap-caption">No recorded final board in this scope had a unit with at least three items.</p></Panel>}
+    </Chapter>;
+}
+
+function EndgamePlaystyle({ summary }: { summary: RecapSummary }) {
+    const { endgame } = summary;
+    if (!endgame) return <Chapter id="endgame">
+        <Panel><p className="recap-caption">Final levels, elimination rounds, and gold left in non-wins are unavailable in this scope.</p></Panel>
+    </Chapter>;
+
+    const { levels, eliminationRounds, goldOnLoss } = endgame;
+    const levelGames = levels.reduce((total, row) => total + row.games, 0);
+    let roundGames = 0;
+    let mostCommonRoundGames = 0;
+    for (const row of eliminationRounds) {
+        roundGames += row.games;
+        mostCommonRoundGames = Math.max(mostCommonRoundGames, row.games);
+    }
+    const mostCommonRounds = eliminationRounds.filter(row => row.games === mostCommonRoundGames);
+    return <Chapter id="endgame">
+        <div className="recap-split-grid">
+            <Panel>
+                <h3>Final level</h3>
+                {levelGames ? <>
+                    <Splits rows={levels} getKey={row => String(row.level)} getLabel={row => `Level ${count(row.level)}`} total={levelGames} />
+                    <p className="recap-caption recap-level-sample">Based on {games(levelGames)} with a reported final level.</p>
+                </> : <p className="recap-caption">No final levels reported.</p>}
+            </Panel>
+            <Panel>
+                <h3>Non-win finishes</h3>
+                <div className="recap-finish">
+                    <div>
+                        <h4>Most common elimination {mostCommonRounds.length > 1 ? "rounds" : "round"}</h4>
+                        {roundGames ? <>
+                            <p className="recap-round">{mostCommonRounds.map(row => count(row.round)).join(", ")}</p>
+                            <p className="recap-caption">{games(mostCommonRoundGames)}{mostCommonRounds.length > 1 && " per round"} · {games(roundGames)} with a reported Riot round number</p>
+                        </> : <p className="recap-caption">No elimination rounds reported for non-wins.</p>}
+                    </div>
+                    <div>
+                        <h4>Gold left</h4>
+                        {goldOnLoss ? <>
+                            <dl className="recap-facts recap-gold">
+                                <div><dt>Average</dt><dd>{AVERAGES.format(goldOnLoss.total / goldOnLoss.games)}</dd></div>
+                                <div><dt>Highest</dt><dd>{count(goldOnLoss.max)}</dd></div>
+                            </dl>
+                            <p className="recap-caption">Based on {games(goldOnLoss.games)} with reported gold.</p>
+                        </> : <p className="recap-caption">No non-wins included a reported gold amount.</p>}
+                    </div>
+                </div>
+            </Panel>
+        </div>
+    </Chapter>;
+}
+
 function ShareLink({ url }: { url: string }) {
     const input = useRef<HTMLInputElement>(null);
     const [status, setStatus] = useState("");
@@ -299,6 +404,8 @@ export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
                     <Activity summary={summary} lastIncludedAt={lastIncludedAt} />
                     <QueuesAndSets summary={summary} />
                     <FinalBoards summary={summary} />
+                    <CarryAndBuilds summary={summary} showSet={!selected} />
+                    <EndgamePlaystyle summary={summary} />
                 </> : <Panel className="recap-zero">
                     <h2>No readable 2026 matches</h2>
                     <p className="recap-caption">This recap was published, but no readable match results fell within its 2026 window. That does not necessarily mean no games were played.</p>

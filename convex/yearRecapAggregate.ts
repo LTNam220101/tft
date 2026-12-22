@@ -7,7 +7,18 @@ type Comp = { ids: Array<string>; setKey: string | null; games: number; placemen
 type Unit = RecapMatch['units'][number]
 type AssetKind = 'units' | 'traits' | 'items'
 type ResolveAsset = (setKey: string | null, id: string, kind: AssetKind) => { id: string; name?: string; iconPath?: string }
-type Board = { units: Map<string, Unit>; threeStars: Set<string>; traits: Set<string>; trio: Array<string> | null }
+type Loadouts = NonNullable<RecapMatch['details']>['loadouts']
+type CarryUnit = { id: string; setKey: string | null }
+type CarryBuild = CarryUnit & { itemIds: Array<string> }
+type PreparedCarry = { units: Map<string, CarryUnit>; builds: Map<string, CarryBuild> }
+type Performance = { games: number; placement: number; topFour: number }
+type Board = {
+    units: Map<string, Unit>
+    threeStars: Set<string>
+    traits: Set<string>
+    trio: Array<string> | null
+    carry: PreparedCarry | null
+}
 type ScopeAccumulator = {
     add: (match: RecapMatch, month: number, day: string, board: Board) => void
     finish: (asset: ResolveAsset) => RecapSummary
@@ -43,6 +54,83 @@ function breakdown<TKey>(counts: Map<TKey, number>) {
     return [...counts].sort(([a, aGames], [b, bGames]) => bGames - aGames || String(a).localeCompare(String(b)))
 }
 
+function prepareCarry(loadouts: Loadouts | undefined, setKey: string | null): PreparedCarry | null {
+    if (!loadouts?.length) return null
+    const units = new Map<string, CarryUnit>(), builds = new Map<string, CarryBuild>()
+    for (const { id, itemIds } of loadouts) {
+        const unitKey = JSON.stringify([setKey, id])
+        if (!units.has(unitKey)) units.set(unitKey, { id, setKey })
+        const sortedItems = [...itemIds].sort()
+        const buildKey = JSON.stringify([setKey, id, ...sortedItems])
+        if (!builds.has(buildKey)) builds.set(buildKey, { id, setKey, itemIds: sortedItems })
+    }
+    return { units, builds }
+}
+
+function recordCarries<T>(counts: Map<string, T & Performance>, entries: Map<string, T>, placement: number) {
+    for (const [key, entry] of entries) {
+        let row = counts.get(key)
+        if (!row) {
+            row = { ...entry, games: 0, placement: 0, topFour: 0 }
+            counts.set(key, row)
+        }
+        row.games++
+        row.placement += placement
+        if (placement <= 4) row.topFour++
+    }
+}
+
+function topCarries<T extends Performance, TAssetFields extends object>(counts: Map<string, T>, format: (row: T) => TAssetFields) {
+    const ranked = [...counts].sort(([aKey, a], [bKey, b]) => favor(a, b) || (aKey < bKey ? -1 : aKey > bKey ? 1 : 0))
+    return ranked.slice(0, 5).map(([, row]) => ({
+        ...format(row), games: row.games, avgPlacement: row.placement / row.games, topFour: row.topFour,
+    }))
+}
+
+function createDetailsAccumulator() {
+    let gamesWithBoards = 0, goldGames = 0, goldTotal = 0, goldMax = 0
+    const units = new Map<string, CarryUnit & Performance>(), builds = new Map<string, CarryBuild & Performance>()
+    const levels = new Map<number, number>(), rounds = new Map<number, number>()
+    return {
+        add({ details, placement }: RecapMatch, carry: Board['carry']) {
+            if (!details) return
+            if (details.loadouts !== null) gamesWithBoards++
+            if (carry) {
+                recordCarries(units, carry.units, placement)
+                recordCarries(builds, carry.builds, placement)
+            }
+            if (details.level !== null) tally(levels, details.level)
+            if (placement > 1) {
+                if (details.lastRound !== null) tally(rounds, details.lastRound)
+                if (details.goldLeft !== null) {
+                    goldGames++
+                    goldTotal += details.goldLeft
+                    goldMax = Math.max(goldMax, details.goldLeft)
+                }
+            }
+        },
+        finish(asset: ResolveAsset): Pick<RecapSummary, 'carry' | 'endgame'> {
+            return {
+                ...(gamesWithBoards > 0 && { carry: {
+                    gamesWithBoards,
+                    units: topCarries(units, ({ id, setKey }) => ({
+                        ...asset(setKey, id, 'units'), setKey,
+                    })),
+                    builds: topCarries(builds, ({ id, setKey, itemIds }) => ({
+                        unit: asset(setKey, id, 'units'), items: itemIds.map(itemId => asset(setKey, itemId, 'items')), setKey,
+                    })),
+                } }),
+                ...((levels.size > 0 || rounds.size > 0 || goldGames > 0) && { endgame: {
+                    levels: [...levels].sort(([a], [b]) => a - b).map(([level, games]) => ({ level, games })),
+                    eliminationRounds: [...rounds].sort(([a, aGames], [b, bGames]) => bGames - aGames || a - b)
+                        .map(([round, games]) => ({ round, games })),
+                    goldOnLoss: goldGames > 0 ? { games: goldGames, total: goldTotal, max: goldMax } : null,
+                } }),
+            }
+        },
+    }
+}
+
 function createScopeAccumulator(): ScopeAccumulator {
     let games = 0, durationSeconds = 0, timedGames = 0, wins = 0, topFour = 0, placementTotal = 0
     let winStreak = 0, bottomFourStreak = 0, consecutiveWins = 0, consecutiveBottomFours = 0
@@ -55,6 +143,7 @@ function createScopeAccumulator(): ScopeAccumulator {
     const patches = new Map<string | null, number>()
     const units = new Map<string, Usage>(), traits = new Map<string, Usage>(), items = new Map<string, Usage>()
     const comps = new Map<string, Comp>()
+    const details = createDetailsAccumulator()
 
     return {
         add(match, month, day, board) {
@@ -92,6 +181,7 @@ function createScopeAccumulator(): ScopeAccumulator {
             for (const id of board.units.keys()) recordUsage(units, id, setKey, placement, board.threeStars.has(id))
             for (const id of board.traits) recordUsage(traits, id, setKey, placement)
             for (const id of match.items) recordUsage(items, id, setKey, placement)
+            details.add(match, board.carry)
             if (!board.trio) return
             const key = JSON.stringify([setKey, ...board.trio])
             let comp = comps.get(key)
@@ -130,6 +220,7 @@ function createScopeAccumulator(): ScopeAccumulator {
                 patches: breakdown(patches).map(([patch, count]) => ({ patch, games: count })),
                 units: favorites(units, 'units'), traits: favorites(traits, 'traits'), items: favorites(items, 'items'),
                 signatureComp: formatComp(signature), bestComp: formatComp(best),
+                ...details.finish(asset),
             }
         },
     }
@@ -156,7 +247,8 @@ export function createRecapAccumulator() {
             }
             const equipped = [...units.values()].filter(unit => unit.equipped > 0)
             const trio = equipped.length < 3 ? null : equipped.sort(priority).slice(0, 3).map(unit => unit.id).sort()
-            const board: Board = { units, threeStars, traits: new Set(match.traits), trio }
+            const carry = prepareCarry(match.details?.loadouts, match.setKey)
+            const board: Board = { units, threeStars, traits: new Set(match.traits), trio, carry }
             const date = new Date(match.at)
             const month = date.getUTCMonth(), day = date.toISOString().slice(0, 10)
             year.add(match, month, day, board)
