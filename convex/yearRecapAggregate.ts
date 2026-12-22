@@ -2,8 +2,12 @@ import { createCatalogIndex } from './riotPlayer.ts'
 import type { MatchCatalog } from './riotPlayer'
 import type { RecapMatch, RecapSummary } from './yearRecapModel'
 
-type Usage = { id: string; setKey: string | null; games: number; placement: number; threeStars: number }
-type Comp = { ids: Array<string>; setKey: string | null; games: number; placement: number }
+type Performance = { games: number; placement: number; topFour: number }
+type Results = Performance & { wins: number }
+type Usage = { id: string; setKey: string | null; games: number; placement: number }
+type UnitUsage = Usage & Results & { threeStars: number }
+type Comp = Results & { ids: Array<string>; setKey: string | null }
+type Analytics = NonNullable<RecapSummary['analytics']>
 type Unit = RecapMatch['units'][number]
 type AssetKind = 'units' | 'traits' | 'items'
 type ResolveAsset = (setKey: string | null, id: string, kind: AssetKind) => { id: string; name?: string; iconPath?: string }
@@ -11,18 +15,24 @@ type Loadouts = NonNullable<RecapMatch['details']>['loadouts']
 type CarryUnit = { id: string; setKey: string | null }
 type CarryBuild = CarryUnit & { itemIds: Array<string> }
 type PreparedCarry = { units: Map<string, CarryUnit>; builds: Map<string, CarryBuild> }
-type Performance = { games: number; placement: number; topFour: number }
-type Board = {
+type PreparedMatch = {
     units: Map<string, Unit>
     threeStars: Set<string>
     traits: Set<string>
     trio: Array<string> | null
     carry: PreparedCarry | null
+    month: number
+    utcDate: string
+    vietnamDay: number
+    heatmapSlot: number
 }
 type ScopeAccumulator = {
-    add: (match: RecapMatch, month: number, day: string, board: Board) => void
+    add: (match: RecapMatch, prepared: PreparedMatch) => void
     finish: (asset: ResolveAsset) => RecapSummary
 }
+
+const HOUR_MS = 3_600_000
+const DAY_MS = 24 * HOUR_MS
 
 function tally<TKey>(counts: Map<TKey, number>, key: TKey) {
     const count = (counts.get(key) ?? 0) + 1
@@ -30,16 +40,36 @@ function tally<TKey>(counts: Map<TKey, number>, key: TKey) {
     return count
 }
 
-function recordUsage(counts: Map<string, Usage>, id: string, setKey: string | null, placement: number, threeStar = false) {
+function recordUsage(counts: Map<string, Usage>, id: string, setKey: string | null, placement: number) {
     const key = JSON.stringify([setKey, id])
     let row = counts.get(key)
     if (!row) {
-        row = { id, setKey, games: 0, placement: 0, threeStars: 0 }
+        row = { id, setKey, games: 0, placement: 0 }
         counts.set(key, row)
     }
     row.games++
     row.placement += placement
-    if (threeStar) row.threeStars++
+}
+
+function recordResult(row: Results, placement: number, isTopFour: boolean, isWin: boolean) {
+    row.games++
+    row.placement += placement
+    if (isTopFour) row.topFour++
+    if (isWin) row.wins++
+}
+
+function topEfficiency<T extends Results, TFields extends object>(counts: Map<string, T>, minGames: number, format: (row: T) => TFields) {
+    const ranked: Array<[string, T]> = []
+    for (const entry of counts) if (entry[1].games >= minGames) ranked.push(entry)
+    ranked.sort(([aKey, a], [bKey, b]) =>
+        b.topFour / b.games - a.topFour / a.games ||
+        a.placement / a.games - b.placement / b.games ||
+        b.games - a.games ||
+        (aKey < bKey ? -1 : aKey > bKey ? 1 : 0),
+    )
+    return ranked.slice(0, 5).map(([, row]) => ({
+        ...format(row), games: row.games, avgPlacement: row.placement / row.games, topFour: row.topFour, wins: row.wins,
+    }))
 }
 
 function priority(a: Unit, b: Unit) {
@@ -92,7 +122,7 @@ function createDetailsAccumulator() {
     const units = new Map<string, CarryUnit & Performance>(), builds = new Map<string, CarryBuild & Performance>()
     const levels = new Map<number, number>(), rounds = new Map<number, number>()
     return {
-        add({ details, placement }: RecapMatch, carry: Board['carry']) {
+        add({ details, placement }: RecapMatch, carry: PreparedCarry | null) {
             if (!details) return
             if (details.loadouts !== null) gamesWithBoards++
             if (carry) {
@@ -134,25 +164,31 @@ function createDetailsAccumulator() {
 function createScopeAccumulator(): ScopeAccumulator {
     let games = 0, durationSeconds = 0, timedGames = 0, wins = 0, topFour = 0, placementTotal = 0
     let winStreak = 0, bottomFourStreak = 0, consecutiveWins = 0, consecutiveBottomFours = 0
+    let topFourStreak = 0, consecutiveTopFours = 0
+    let playDayStreak = 0, consecutivePlayDays = 0, lastPlayDay: number | null = null
     let firstGameAt: number | null = null, lastGameAt: number | null = null
     let busiestDay: RecapSummary['busiestDay'] = null
     let fastestWin: RecapSummary['fastestWin'] = null
     let mostDamage: RecapSummary['mostDamage'] = null
-    const placements = Array<number>(8).fill(0), months = Array<number>(12).fill(0)
+    let longestGame: Analytics['records']['longestGame'] = null
+    const placements = Array<number>(8).fill(0)
+    const monthly = Array.from({ length: 12 }, (): Results => ({ games: 0, placement: 0, topFour: 0, wins: 0 }))
+    const heatmap = Array<number>(7 * 24).fill(0)
     const days = new Map<string, number>(), queues = new Map<number | null, number>(), sets = new Map<string | null, number>()
     const patches = new Map<string | null, number>()
-    const units = new Map<string, Usage>(), traits = new Map<string, Usage>(), items = new Map<string, Usage>()
+    const units = new Map<string, UnitUsage>(), traits = new Map<string, Usage>(), items = new Map<string, Usage>()
     const comps = new Map<string, Comp>()
     const details = createDetailsAccumulator()
 
     return {
-        add(match, month, day, board) {
+        add(match, { month, utcDate, vietnamDay, heatmapSlot, units: boardUnits, threeStars, traits: boardTraits, trio, carry }) {
             const { at, seconds, placement, setKey, damage } = match
+            const isTopFour = placement <= 4, isWin = placement === 1
             games++
             placements[placement - 1]++
             placementTotal += placement
-            if (placement <= 4) topFour++
-            if (placement === 1) {
+            if (isTopFour) topFour++
+            if (isWin) {
                 wins++
                 if (match.winSeconds !== null && (fastestWin === null || match.winSeconds < fastestWin.seconds)) {
                     fastestWin = { at, seconds: match.winSeconds }
@@ -161,43 +197,59 @@ function createScopeAccumulator(): ScopeAccumulator {
             if (seconds !== null) {
                 durationSeconds += seconds
                 timedGames++
+                if (longestGame === null || seconds > longestGame.seconds) longestGame = { at, seconds }
             }
             if (damage !== null && (mostDamage === null || damage > mostDamage.damage)) mostDamage = { at, damage, placement }
-            consecutiveWins = placement === 1 ? consecutiveWins + 1 : 0
+            consecutiveWins = isWin ? consecutiveWins + 1 : 0
             consecutiveBottomFours = placement > 4 ? consecutiveBottomFours + 1 : 0
+            consecutiveTopFours = isTopFour ? consecutiveTopFours + 1 : 0
             winStreak = Math.max(winStreak, consecutiveWins)
             bottomFourStreak = Math.max(bottomFourStreak, consecutiveBottomFours)
+            topFourStreak = Math.max(topFourStreak, consecutiveTopFours)
+            if (vietnamDay !== lastPlayDay) {
+                consecutivePlayDays = lastPlayDay !== null && vietnamDay === lastPlayDay + 1 ? consecutivePlayDays + 1 : 1
+                playDayStreak = Math.max(playDayStreak, consecutivePlayDays)
+                lastPlayDay = vietnamDay
+            }
             firstGameAt ??= at
             lastGameAt = at
-            months[month]++
-            const dailyGames = tally(days, day)
-            if (!busiestDay || dailyGames > busiestDay.games || (dailyGames === busiestDay.games && day < busiestDay.date)) {
-                busiestDay = { date: day, games: dailyGames }
+            recordResult(monthly[month], placement, isTopFour, isWin)
+            heatmap[heatmapSlot]++
+            const dailyGames = tally(days, utcDate)
+            if (!busiestDay || dailyGames > busiestDay.games || (dailyGames === busiestDay.games && utcDate < busiestDay.date)) {
+                busiestDay = { date: utcDate, games: dailyGames }
             }
             tally(queues, match.queueId)
             tally(sets, setKey)
             tally(patches, match.patch)
 
-            for (const id of board.units.keys()) recordUsage(units, id, setKey, placement, board.threeStars.has(id))
-            for (const id of board.traits) recordUsage(traits, id, setKey, placement)
+            for (const id of boardUnits.keys()) {
+                const key = JSON.stringify([id, setKey])
+                let row = units.get(key)
+                if (!row) {
+                    row = { id, setKey, games: 0, placement: 0, topFour: 0, wins: 0, threeStars: 0 }
+                    units.set(key, row)
+                }
+                recordResult(row, placement, isTopFour, isWin)
+                if (threeStars.has(id)) row.threeStars++
+            }
+            for (const id of boardTraits) recordUsage(traits, id, setKey, placement)
             for (const id of match.items) recordUsage(items, id, setKey, placement)
-            details.add(match, board.carry)
-            if (!board.trio) return
-            const key = JSON.stringify([setKey, ...board.trio])
+            details.add(match, carry)
+            if (!trio) return
+            const key = JSON.stringify([...trio, setKey])
             let comp = comps.get(key)
             if (!comp) {
-                comp = { ids: board.trio, setKey, games: 0, placement: 0 }
+                comp = { ids: trio, setKey, games: 0, placement: 0, topFour: 0, wins: 0 }
                 comps.set(key, comp)
             }
-            comp.games++
-            comp.placement += placement
+            recordResult(comp, placement, isTopFour, isWin)
         },
         finish(asset) {
-            function favorites(counts: Map<string, Usage>, kind: AssetKind) {
+            function favorites<T extends Usage, TFields extends object>(counts: Map<string, T>, format: (row: T) => TFields) {
                 return [...counts.values()].sort((a, b) => favor(a, b) || a.id.localeCompare(b.id)).slice(0, 5)
-                    .map(({ id, setKey, games: count, placement, threeStars }) => ({
-                        ...asset(setKey, id, kind), setKey, games: count, avgPlacement: placement / count,
-                        ...(kind === 'units' && { threeStars }),
+                    .map(row => ({
+                        ...format(row), setKey: row.setKey, games: row.games, avgPlacement: row.placement / row.games,
                     }))
             }
             function formatComp(comp: Comp | null) {
@@ -213,20 +265,37 @@ function createScopeAccumulator(): ScopeAccumulator {
                     (comp.placement / comp.games === best.placement / best.games && comp.games > best.games))) best = comp
             }
             return {
-                games, durationSeconds, timedGames, wins, topFour, placementTotal, placements, months,
+                games, durationSeconds, timedGames, wins, topFour, placementTotal, placements,
+                months: monthly.map(row => row.games),
                 activeDays: days.size, busiestDay, firstGameAt, lastGameAt, winStreak, bottomFourStreak, fastestWin, mostDamage,
                 queues: breakdown(queues).map(([queueId, count]) => ({ queueId, games: count })),
                 sets: breakdown(sets).map(([setKey, count]) => ({ setKey, games: count })),
                 patches: breakdown(patches).map(([patch, count]) => ({ patch, games: count })),
-                units: favorites(units, 'units'), traits: favorites(traits, 'traits'), items: favorites(items, 'items'),
+                units: favorites(units, ({ id, setKey, threeStars }) => ({ ...asset(setKey, id, 'units'), threeStars })),
+                traits: favorites(traits, ({ id, setKey }) => asset(setKey, id, 'traits')),
+                items: favorites(items, ({ id, setKey }) => asset(setKey, id, 'items')),
                 signatureComp: formatComp(signature), bestComp: formatComp(best),
                 ...details.finish(asset),
+                analytics: {
+                    monthly: monthly.flatMap((row, month) => row.games > 0 ? [{
+                        month, games: row.games, placementTotal: row.placement, topFour: row.topFour, wins: row.wins,
+                    }] : [],
+                    ),
+                    heatmap,
+                    records: { topFourStreak, playDayStreak, longestGame },
+                    efficiency: {
+                        units: topEfficiency(units, 5, ({ id, setKey }) => ({ unit: asset(setKey, id, 'units'), setKey })),
+                        trios: topEfficiency(comps, 3, ({ ids, setKey }) => ({
+                            units: ids.map(id => asset(setKey, id, 'units')), setKey,
+                        })),
+                    },
+                },
             }
         },
     }
 }
 
-// The caller streams unique matches in ascending game time. Prepare each board once for both scopes.
+// The caller streams unique matches in ascending game time. Prepare each match once for both scopes.
 export function createRecapAccumulator() {
     const year = createScopeAccumulator()
     const sets = new Map<string | null, ScopeAccumulator>()
@@ -247,12 +316,17 @@ export function createRecapAccumulator() {
             }
             const equipped = [...units.values()].filter(unit => unit.equipped > 0)
             const trio = equipped.length < 3 ? null : equipped.sort(priority).slice(0, 3).map(unit => unit.id).sort()
-            const carry = prepareCarry(match.details?.loadouts, match.setKey)
-            const board: Board = { units, threeStars, traits: new Set(match.traits), trio, carry }
             const date = new Date(match.at)
-            const month = date.getUTCMonth(), day = date.toISOString().slice(0, 10)
-            year.add(match, month, day, board)
-            set.add(match, month, day, board)
+            const month = date.getUTCMonth(), utcDate = date.toISOString().slice(0, 10)
+            const vietnamTime = date.setTime(match.at + 7 * HOUR_MS)
+            const vietnamDay = Math.floor(vietnamTime / DAY_MS)
+            const weekday = (date.getUTCDay() + 6) % 7 // Monday first
+            const prepared = {
+                units, threeStars, traits: new Set(match.traits), trio, carry: prepareCarry(match.details?.loadouts, match.setKey),
+                month, utcDate, vietnamDay, heatmapSlot: weekday * 24 + date.getUTCHours(),
+            }
+            year.add(match, prepared)
+            set.add(match, prepared)
         },
         catalogKeys() {
             return [...sets.keys()].filter(key => key !== null)
