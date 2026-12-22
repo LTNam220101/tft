@@ -181,6 +181,7 @@ export default defineSchema({
     tagKey: v.string(),
     puuid: v.optional(v.string()),
     publicRequestedAt: v.optional(v.number()),
+    backfillQueuedAt: v.optional(v.number()),
     status: v.union(v.literal('running'), v.literal('ready'), v.literal('failed')),
     version: v.number(),
     nextAt: v.number(),
@@ -189,7 +190,8 @@ export default defineSchema({
     snapshot: v.optional(recapSnapshot),
   }).index('by_identity', ['platform', 'nameKey', 'tagKey'])
     .index('by_status', ['status'])
-    .index('by_public_request_time', ['publicRequestedAt']),
+    .index('by_public_request_time', ['publicRequestedAt'])
+    .index('by_backfill_queue', ['backfillQueuedAt']),
   tftYearRecapMatches: defineTable({
     recapId: v.id('tftYearRecaps'),
     ...recapMatch.fields,

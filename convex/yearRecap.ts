@@ -17,6 +17,7 @@ const PUBLIC_REQUEST_GAP_MS = 30_000
 const PUBLIC_RETRY_GAP_MS = 10 * 60_000
 // Leave extra Riot capacity for live Player Stats while re-reading old match details.
 const BACKFILL_BATCH_SIZE = 6
+const BACKFILL_QUEUE_PAGE_SIZE = 25
 
 type Input = { platform: string; name: string; tag: string }
 type RecapIdentity = Input & { nameKey: string; tagKey: string }
@@ -130,6 +131,38 @@ export const start = mutation({
 // An operator can publish from a private Convex development deployment without setting up Clerk.
 export const startFromCli = internalMutation({ args: recapIdentityArgs, handler: begin })
 
+function sameBackfill(row: Doc<'tftYearRecaps'>, snapshot: RecapSnapshot) {
+    return row.work.backfill?.expectedGames === snapshot.summary.games && row.work.endTime * 1000 === snapshot.through
+}
+
+function backfillTarget(row: Doc<'tftYearRecaps'>) {
+    const snapshot = row.snapshot
+    if (!snapshot || snapshot.summary.games === 0 || snapshot.summary.carry?.gamesWithBoards === snapshot.summary.games) return null
+    return row.status !== 'failed' && sameBackfill(row, snapshot) ? null : snapshot
+}
+
+function firstCachedMatch(db: QueryCtx['db'], id: Id<'tftYearRecaps'>, through: number) {
+    return db.query('tftYearRecapMatches')
+        .withIndex('by_recap_time', q => q.eq('recapId', id).lt('at', through)).first()
+}
+
+function queuedBackfills(db: QueryCtx['db']) {
+    return db.query('tftYearRecaps').withIndex('by_backfill_queue', q => q.gt('backfillQueuedAt', 0))
+}
+
+async function scheduleBackfill(ctx: MutationCtx, row: Doc<'tftYearRecaps'>, snapshot: RecapSnapshot) {
+    const now = Date.now()
+    const work: RecapWork = sameBackfill(row, snapshot) ? { ...row.work, attempts: 0 } : {
+        startedAt: now, endTime: snapshot.through / 1000, offset: 0, pending: [], more: true, checked: 0, skipped: 0, attempts: 0,
+        backfill: { cursor: null, expectedGames: snapshot.summary.games },
+    }
+    const version = row.version + 1
+    await ctx.db.patch('tftYearRecaps', row._id, {
+        status: 'running', work, version, nextAt: now, message: undefined, backfillQueuedAt: undefined,
+    })
+    await ctx.scheduler.runAfter(0, internal.yearRecap.collect, { id: row._id, version })
+}
+
 export const startBackfill = internalMutation({
     args: { ...recapIdentityArgs, expectedGames: v.number() },
     handler: async (ctx, args): Promise<Id<'tftYearRecaps'>> => {
@@ -139,25 +172,61 @@ export const startBackfill = internalMutation({
         if (!row || !snapshot || snapshot.summary.games !== args.expectedGames || args.expectedGames <= 0) {
             throw new ConvexError('The published recap does not match the expected number of games.')
         }
-        const endTime = snapshot.through / 1000
-        const previous = row.work.backfill?.expectedGames === args.expectedGames && row.work.endTime === endTime
-        if (previous && row.status !== 'failed') return row._id
+        if (sameBackfill(row, snapshot) && row.status !== 'failed') return row._id
         if (await ctx.db.query('tftYearRecaps').withIndex('by_status', q => q.eq('status', 'running')).first()) {
             throw new ConvexError('Another recap is being generated. Try again when it finishes.')
         }
         if (!process.env.RIOT_API_KEY?.trim()) throw new ConvexError('The Riot API key is not configured in Convex.')
-        const cached = await ctx.db.query('tftYearRecapMatches')
-            .withIndex('by_recap_time', q => q.eq('recapId', row._id).lt('at', snapshot.through)).first()
-        if (!cached) throw new ConvexError('There are no cached matches to backfill.')
-        const now = Date.now()
-        const work: RecapWork = previous ? { ...row.work, attempts: 0 } : {
-            startedAt: now, endTime, offset: 0, pending: [], more: true, checked: 0, skipped: 0, attempts: 0,
-            backfill: { cursor: null, expectedGames: args.expectedGames },
-        }
-        const version = row.version + 1
-        await ctx.db.patch('tftYearRecaps', row._id, { status: 'running', work, version, nextAt: now, message: undefined })
-        await ctx.scheduler.runAfter(0, internal.yearRecap.collect, { id: row._id, version })
+        if (!await firstCachedMatch(ctx.db, row._id, snapshot.through)) throw new ConvexError('There are no cached matches to backfill.')
+        await scheduleBackfill(ctx, row, snapshot)
         return row._id
+    },
+})
+
+type EnqueueResult = { queued: number; withoutCache: number; hasMore: boolean }
+
+export const enqueueBackfills = internalMutation({
+    args: { cursor: v.optional(v.string()), cutoff: v.optional(v.number()) },
+    handler: async (ctx, { cursor, cutoff = Date.now() }): Promise<EnqueueResult> => {
+        if (!process.env.RIOT_API_KEY?.trim()) throw new ConvexError('The Riot API key is not configured in Convex.')
+        const page = await ctx.db.query('tftYearRecaps')
+            .withIndex('by_creation_time', q => q.lte('_creationTime', cutoff))
+            .paginate({ cursor: cursor ?? null, numItems: BACKFILL_QUEUE_PAGE_SIZE })
+        let queued = 0, withoutCache = 0
+        for (const row of page.page) {
+            const snapshot = backfillTarget(row)
+            if (!snapshot || snapshot.generatedAt > cutoff || row.backfillQueuedAt !== undefined) continue
+            if (!await firstCachedMatch(ctx.db, row._id, snapshot.through)) {
+                withoutCache++
+                continue
+            }
+            await ctx.db.patch('tftYearRecaps', row._id, { backfillQueuedAt: cutoff })
+            queued++
+        }
+        if (!page.isDone) {
+            await ctx.scheduler.runAfter(0, internal.yearRecap.enqueueBackfills, { cursor: page.continueCursor, cutoff })
+        }
+        await ctx.scheduler.runAfter(0, internal.yearRecap.dispatchBackfill, {})
+        return { queued, withoutCache, hasMore: !page.isDone }
+    },
+})
+
+export const dispatchBackfill = internalMutation({
+    args: {},
+    handler: async (ctx): Promise<void> => {
+        if (!process.env.RIOT_API_KEY?.trim()) return
+        if (await ctx.db.query('tftYearRecaps').withIndex('by_status', q => q.eq('status', 'running')).first()) return
+        const queue = await queuedBackfills(ctx.db).take(BACKFILL_QUEUE_PAGE_SIZE)
+        for (const row of queue) {
+            // A regular refresh may have published full details while this row was waiting.
+            const snapshot = backfillTarget(row)
+            if (snapshot && await firstCachedMatch(ctx.db, row._id, snapshot.through)) {
+                await scheduleBackfill(ctx, row, snapshot)
+                return
+            }
+            await ctx.db.patch('tftYearRecaps', row._id, { backfillQueuedAt: undefined })
+        }
+        if (queue.length === BACKFILL_QUEUE_PAGE_SIZE) await ctx.scheduler.runAfter(0, internal.yearRecap.dispatchBackfill, {})
     },
 })
 
@@ -168,6 +237,25 @@ type BackfillProgress = {
     total: number
     message: string | null
 }
+
+export const backfillInventory = internalQuery({
+    args: { paginationOpts: paginationOptsValidator },
+    handler: async ({ db }, { paginationOpts }) => {
+        const result = await db.query('tftYearRecaps').paginate(paginationOpts)
+        return {
+            ...result,
+            page: result.page.flatMap(row => row.snapshot ? [{
+                platform: row.platform, name: row.name, tag: row.tag, status: row.status,
+                games: row.snapshot.summary.games, eligible: backfillTarget(row) !== null,
+                queued: row.backfillQueuedAt !== undefined,
+                backfill: row.work.backfill ? {
+                    checked: row.work.checked, unavailable: row.work.skipped, total: row.work.backfill.expectedGames,
+                    message: row.message ?? null,
+                } : null,
+            }] : []),
+        }
+    },
+})
 
 export const backfillStatus = internalQuery({
     args: recapIdentityArgs,
@@ -242,7 +330,11 @@ export const saveStep = internalMutation({
             status: failed ? 'failed' : snapshot ? 'ready' : 'running', version: version + 1, nextAt, work, message,
             ...(puuid !== undefined && { puuid }), ...(snapshot && { snapshot }),
         })
-        if (!failed && !snapshot) await ctx.scheduler.runAt(nextAt, internal.yearRecap.collect, { id, version: version + 1 })
+        if (!failed && !snapshot) {
+            await ctx.scheduler.runAt(nextAt, internal.yearRecap.collect, { id, version: version + 1 })
+        } else if (await queuedBackfills(ctx.db).first()) {
+            await ctx.scheduler.runAfter(RECAP_BATCH_DELAY, internal.yearRecap.dispatchBackfill, {})
+        }
     },
 })
 
