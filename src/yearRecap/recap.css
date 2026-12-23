@@ -46,7 +46,7 @@
 
 .recap-nav.tf-panel { padding: .375rem; background: var(--tf-recessed); }
 .recap-nav ul { display: flex; flex-wrap: wrap; gap: .25rem; }
-.recap-nav a { color: var(--tf-text); }
+.recap-nav a { padding-block: .25rem; white-space: normal; color: var(--tf-text); }
 .recap-story { display: grid; min-width: 0; gap: clamp(1.25rem, 3vw, 2rem); }
 .recap-scope { display: grid; gap: .65rem; }
 .recap-scope .tf-segment { width: fit-content; max-width: 100%; flex-wrap: wrap; }
@@ -195,6 +195,22 @@
 .recap-roster--ranked .recap-build-items { margin-block: 0 .375rem; }
 .recap-rank { flex: none; color: var(--tf-accent); font-size: .8125rem; font-weight: 750; }
 
+.recap-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: .625rem; margin-block-start: .75rem; }
+.recap-board-unit {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    align-content: start;
+    gap: .375rem .625rem;
+    padding: .625rem;
+    border-radius: var(--tf-control-radius);
+    background: var(--tf-recessed);
+}
+.recap-board-unit strong { font-size: .875rem; }
+.recap-board-tier { color: var(--tf-muted); font-size: .75rem; font-weight: 700; }
+.recap-board-tier[data-tier='3'] { color: var(--tf-accent); }
+.recap-board-unit .recap-board-equipment { grid-column: 1 / -1; margin-block-start: 0; }
+
 .recap-level-sample { margin-block-start: .75rem; }
 .recap-finish { display: grid; gap: .75rem; }
 .recap-finish h4 { margin-block-end: .375rem; font-size: .875rem; font-weight: 650; }
@@ -230,7 +246,7 @@
 }
 
 @media (min-width: 34rem) {
-    .recap-split-grid, .recap-facts, .recap-lookup-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .recap-split-grid, .recap-facts, .recap-lookup-fields, .recap-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .recap-split-grid--favorites { grid-template-columns: minmax(0, 1fr); }
     .recap-lookup-fields button { justify-self: start; }
     .recap-notice .recap-facts { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }

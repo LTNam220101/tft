@@ -355,8 +355,14 @@ async function summarize(ctx: ActionCtx, id: Id<'tftYearRecaps'>, work: Pick<Rec
     return { through, skipped: work.skipped, generatedAt: Date.now(), ...aggregate.finish(catalogs) }
 }
 
-function hasAnalytics(snapshot: RecapSnapshot) {
-    return snapshot.summary.analytics !== undefined && snapshot.bySet?.every(set => set.summary.analytics !== undefined) === true
+function hasCurrentAnalytics(snapshot: RecapSnapshot) {
+    return snapshot.summary.analytics?.stories !== undefined &&
+        snapshot.bySet?.every(set => set.summary.analytics?.stories !== undefined) === true
+}
+
+function mergeAnalytics(current: RecapSnapshot['summary'], rebuilt: RecapSnapshot['summary']) {
+    if (!current.analytics) return rebuilt.analytics
+    return { ...current.analytics, stories: rebuilt.analytics?.stories }
 }
 
 export const scheduleAnalyticsRebuild = internalMutation({
@@ -365,7 +371,7 @@ export const scheduleAnalyticsRebuild = internalMutation({
         const page = await ctx.db.query('tftYearRecaps').paginate({ cursor: cursor ?? null, numItems: BACKFILL_QUEUE_PAGE_SIZE })
         let scheduled = 0
         for (const { _id: id, snapshot } of page.page) {
-            if (!snapshot || !snapshot.summary.games || hasAnalytics(snapshot)) continue
+            if (!snapshot || !snapshot.summary.games || hasCurrentAnalytics(snapshot)) continue
             await ctx.scheduler.runAfter(0, internal.yearRecap.rebuildAnalytics, { id, through: snapshot.through })
             scheduled++
         }
@@ -382,8 +388,8 @@ export const saveAnalytics = internalMutation({
     args: { id: v.id('tftYearRecaps'), computed: recapSnapshot },
     handler: async ({ db }, { id, computed }): Promise<AnalyticsWriteResult> => {
         const current = (await db.get('tftYearRecaps', id))?.snapshot
-        if (!current || current.through !== computed.through || hasAnalytics(current)) return 'unchanged'
-        if (!computed.bySet || current.summary.games !== computed.summary.games) return 'cache-mismatch'
+        if (!current || current.through !== computed.through || hasCurrentAnalytics(current)) return 'unchanged'
+        if (!computed.bySet || !hasCurrentAnalytics(computed) || current.summary.games !== computed.summary.games) return 'cache-mismatch'
         const computedSets = new Map(computed.bySet.map(set => [set.setKey, set.summary]))
         const bySet = []
         if (current.bySet) {
@@ -391,13 +397,13 @@ export const saveAnalytics = internalMutation({
             for (const set of current.bySet) {
                 const rebuilt = computedSets.get(set.setKey)
                 if (!rebuilt || rebuilt.games !== set.summary.games) return 'cache-mismatch'
-                bySet.push({ ...set, summary: { ...set.summary, analytics: rebuilt.analytics } })
+                bySet.push({ ...set, summary: { ...set.summary, analytics: mergeAnalytics(set.summary, rebuilt) } })
             }
         }
         // Patch only analytics on the latest snapshot; leave collection progress and other stats alone.
         await db.patch('tftYearRecaps', id, { snapshot: {
             ...current,
-            summary: { ...current.summary, analytics: computed.summary.analytics },
+            summary: { ...current.summary, analytics: mergeAnalytics(current.summary, computed.summary) },
             bySet: current.bySet ? bySet : computed.bySet,
         } })
         return 'updated'

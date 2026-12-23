@@ -58,6 +58,28 @@ const endgame = v.object({
 })
 
 const performance = { ...carryResult, wins: v.number() }
+const trioPerformance = v.object({ games: v.number(), avgPlacement: v.number(), topFour: v.number() })
+const stories = v.object({
+    bounceBack: v.object({
+        chances: v.number(),
+        topFour: v.number(),
+        wins: v.number(),
+        best: v.union(v.null(), v.object({ from: v.number(), to: v.number(), at: v.number() })),
+    }),
+    variety: v.object({
+        classifiedGames: v.number(),
+        distinctTrios: v.number(),
+        signature: v.union(v.null(), v.object({ units: v.array(asset), setKey: nullableString, ...trioPerformance.fields })),
+        rare: v.union(v.null(), trioPerformance),
+    }),
+    memorableBoard: v.union(v.null(), v.object({
+        at: v.number(),
+        setKey: nullableString,
+        placement: v.number(),
+        threeStars: v.number(),
+        units: v.array(v.object({ ...asset.fields, tier: v.number(), equipped: v.number(), items: v.optional(v.array(asset)) })),
+    })),
+})
 const analytics = v.object({
     monthly: v.array(v.object({ month: v.number(), games: v.number(), placementTotal: v.number(), topFour: v.number(), wins: v.number() })),
     heatmap: v.array(v.number()),
@@ -70,6 +92,7 @@ const analytics = v.object({
         units: v.array(v.object({ unit: asset, ...performance })),
         trios: v.array(v.object({ units: v.array(asset), ...performance })),
     }),
+    stories: v.optional(stories),
 })
 
 const summary = v.object({
