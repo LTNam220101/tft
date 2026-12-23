@@ -8,16 +8,19 @@ type Usage = { id: string; setKey: string | null; games: number; placement: numb
 type UnitUsage = Usage & Results & { threeStars: number }
 type Comp = Results & { ids: Array<string>; setKey: string | null }
 type Analytics = NonNullable<RecapSummary['analytics']>
+type Stories = NonNullable<Analytics['stories']>
 type Unit = RecapMatch['units'][number]
 type AssetKind = 'units' | 'traits' | 'items'
 type ResolveAsset = (setKey: string | null, id: string, kind: AssetKind) => { id: string; name?: string; iconPath?: string }
 type Loadouts = NonNullable<RecapMatch['details']>['loadouts']
+type BoardCandidate = Pick<RecapMatch, 'at' | 'setKey' | 'placement' | 'units'> & { threeStars: number; loadouts: Loadouts | undefined }
 type CarryUnit = { id: string; setKey: string | null }
 type CarryBuild = CarryUnit & { itemIds: Array<string> }
 type PreparedCarry = { units: Map<string, CarryUnit>; builds: Map<string, CarryBuild> }
 type PreparedMatch = {
     units: Map<string, Unit>
     threeStars: Set<string>
+    threeStarCopies: number
     traits: Set<string>
     trio: Array<string> | null
     carry: PreparedCarry | null
@@ -33,6 +36,7 @@ type ScopeAccumulator = {
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
+const MAX_RARE_GAMES = 2
 
 function tally<TKey>(counts: Map<TKey, number>, key: TKey) {
     const count = (counts.get(key) ?? 0) + 1
@@ -161,6 +165,29 @@ function createDetailsAccumulator() {
     }
 }
 
+function formatBoard({ units, loadouts, at, setKey, placement, threeStars }: BoardCandidate, asset: ResolveAsset) {
+    let knownItems: Map<string, Array<string>> | undefined
+    if (loadouts?.length) {
+        const copies = new Map<string, number>()
+        for (const { id } of units) tally(copies, id)
+        knownItems = new Map()
+        for (const { id, itemIds } of loadouts) {
+            // The cache has unit IDs, not per-copy IDs, so duplicate units cannot be joined.
+            if (copies.get(id) === 1) knownItems.set(id, itemIds)
+        }
+    }
+    return {
+        at, setKey, placement, threeStars,
+        units: units.map(({ id, tier, equipped }) => {
+            const itemIds = knownItems?.get(id)
+            return {
+                ...asset(setKey, id, 'units'), tier, equipped,
+                ...(itemIds?.length && { items: itemIds.map(itemId => asset(setKey, itemId, 'items')) }),
+            }
+        }),
+    }
+}
+
 function createScopeAccumulator(): ScopeAccumulator {
     let games = 0, durationSeconds = 0, timedGames = 0, wins = 0, topFour = 0, placementTotal = 0
     let winStreak = 0, bottomFourStreak = 0, consecutiveWins = 0, consecutiveBottomFours = 0
@@ -171,6 +198,10 @@ function createScopeAccumulator(): ScopeAccumulator {
     let fastestWin: RecapSummary['fastestWin'] = null
     let mostDamage: RecapSummary['mostDamage'] = null
     let longestGame: Analytics['records']['longestGame'] = null
+    let lastPlacement: number | null = null
+    let bounceChances = 0, bounceTopFour = 0, bounceWins = 0
+    let bestBounce: Stories['bounceBack']['best'] = null
+    let memorableBoard: BoardCandidate | null = null
     const placements = Array<number>(8).fill(0)
     const monthly = Array.from({ length: 12 }, (): Results => ({ games: 0, placement: 0, topFour: 0, wins: 0 }))
     const heatmap = Array<number>(7 * 24).fill(0)
@@ -181,9 +212,25 @@ function createScopeAccumulator(): ScopeAccumulator {
     const details = createDetailsAccumulator()
 
     return {
-        add(match, { month, utcDate, vietnamDay, heatmapSlot, units: boardUnits, threeStars, traits: boardTraits, trio, carry }) {
+        add(match, { month, utcDate, vietnamDay, heatmapSlot, units: boardUnits, threeStars, threeStarCopies, traits: boardTraits, trio, carry }) {
             const { at, seconds, placement, setKey, damage } = match
             const isTopFour = placement <= 4, isWin = placement === 1
+            if (lastPlacement !== null && lastPlacement >= 7) {
+                bounceChances++
+                if (isWin) bounceWins++
+                if (isTopFour) {
+                    bounceTopFour++
+                    if (bestBounce === null || lastPlacement - placement > bestBounce.from - bestBounce.to) {
+                        bestBounce = { from: lastPlacement, to: placement, at }
+                    }
+                }
+            }
+            lastPlacement = placement
+            // Equal boards keep the earlier match because the stream is chronological.
+            if (threeStarCopies > 0 && (memorableBoard === null || threeStarCopies > memorableBoard.threeStars ||
+                (threeStarCopies === memorableBoard.threeStars && placement < memorableBoard.placement))) {
+                memorableBoard = { at, setKey, placement, threeStars: threeStarCopies, units: match.units, loadouts: match.details?.loadouts }
+            }
             games++
             placements[placement - 1]++
             placementTotal += placement
@@ -252,18 +299,32 @@ function createScopeAccumulator(): ScopeAccumulator {
                         ...format(row), setKey: row.setKey, games: row.games, avgPlacement: row.placement / row.games,
                     }))
             }
-            function formatComp(comp: Comp | null) {
-                return comp && {
+            function formatComp(comp: Comp) {
+                return {
                     setKey: comp.setKey, units: comp.ids.map(id => asset(comp.setKey, id, 'units')),
                     games: comp.games, avgPlacement: comp.placement / comp.games,
                 }
             }
             let signature: Comp | null = null, best: Comp | null = null
+            let classifiedGames = 0, rareGames = 0, rarePlacement = 0, rareTopFour = 0
             for (const comp of comps.values()) {
                 if (!signature || favor(comp, signature) < 0) signature = comp
                 if (comp.games >= 3 && (!best || comp.placement / comp.games < best.placement / best.games ||
                     (comp.placement / comp.games === best.placement / best.games && comp.games > best.games))) best = comp
+                classifiedGames += comp.games
+                if (comp.games <= MAX_RARE_GAMES) {
+                    rareGames += comp.games
+                    rarePlacement += comp.placement
+                    rareTopFour += comp.topFour
+                }
             }
+            // A signature that occurs once or twice is still not an experiment.
+            if (signature && signature.games <= MAX_RARE_GAMES) {
+                rareGames -= signature.games
+                rarePlacement -= signature.placement
+                rareTopFour -= signature.topFour
+            }
+            const signatureComp = signature && formatComp(signature)
             return {
                 games, durationSeconds, timedGames, wins, topFour, placementTotal, placements,
                 months: monthly.map(row => row.games),
@@ -274,7 +335,7 @@ function createScopeAccumulator(): ScopeAccumulator {
                 units: favorites(units, ({ id, setKey, threeStars }) => ({ ...asset(setKey, id, 'units'), threeStars })),
                 traits: favorites(traits, ({ id, setKey }) => asset(setKey, id, 'traits')),
                 items: favorites(items, ({ id, setKey }) => asset(setKey, id, 'items')),
-                signatureComp: formatComp(signature), bestComp: formatComp(best),
+                signatureComp, bestComp: best && formatComp(best),
                 ...details.finish(asset),
                 analytics: {
                     monthly: monthly.flatMap((row, month) => row.games > 0 ? [{
@@ -288,6 +349,15 @@ function createScopeAccumulator(): ScopeAccumulator {
                         trios: topEfficiency(comps, 3, ({ ids, setKey }) => ({
                             units: ids.map(id => asset(setKey, id, 'units')), setKey,
                         })),
+                    },
+                    stories: {
+                        bounceBack: { chances: bounceChances, topFour: bounceTopFour, wins: bounceWins, best: bestBounce },
+                        variety: {
+                            classifiedGames, distinctTrios: comps.size,
+                            signature: signature && signatureComp && { ...signatureComp, topFour: signature.topFour },
+                            rare: rareGames > 0 ? { games: rareGames, avgPlacement: rarePlacement / rareGames, topFour: rareTopFour } : null,
+                        },
+                        memorableBoard: memorableBoard && formatBoard(memorableBoard, asset),
                     },
                 },
             }
@@ -309,10 +379,12 @@ export function createRecapAccumulator() {
 
             const units = new Map<string, Unit>()
             const threeStars = new Set<string>()
+            let threeStarCopies = 0
             for (const unit of match.units) {
                 const current = units.get(unit.id)
                 if (!current || priority(unit, current) < 0) units.set(unit.id, unit)
                 if (unit.tier >= 3) threeStars.add(unit.id)
+                if (unit.tier === 3) threeStarCopies++
             }
             const equipped = [...units.values()].filter(unit => unit.equipped > 0)
             const trio = equipped.length < 3 ? null : equipped.sort(priority).slice(0, 3).map(unit => unit.id).sort()
@@ -322,7 +394,7 @@ export function createRecapAccumulator() {
             const vietnamDay = Math.floor(vietnamTime / DAY_MS)
             const weekday = (date.getUTCDay() + 6) % 7 // Monday first
             const prepared = {
-                units, threeStars, traits: new Set(match.traits), trio, carry: prepareCarry(match.details?.loadouts, match.setKey),
+                units, threeStars, threeStarCopies, traits: new Set(match.traits), trio, carry: prepareCarry(match.details?.loadouts, match.setKey),
                 month, utcDate, vietnamDay, heatmapSlot: weekday * 24 + date.getUTCHours(),
             }
             year.add(match, prepared)

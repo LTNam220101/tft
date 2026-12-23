@@ -11,6 +11,7 @@ type Favorite = RecapSummary["units"][number];
 type Comp = RecapSummary["signatureComp"];
 type CarryStats = Pick<NonNullable<RecapSummary["carry"]>["units"][number], "setKey" | "games" | "avgPlacement" | "topFour">;
 type Analytics = NonNullable<RecapSummary["analytics"]>;
+type Stories = NonNullable<Analytics["stories"]>;
 type EfficiencyStats = Omit<Analytics["efficiency"]["units"][number], "unit">;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -24,9 +25,12 @@ const DATE = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeZone: "UTC
 const DATETIME = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium", timeZone: "UTC" });
 const SECTIONS = {
     placements: "Placements",
+    "bounce-back": "Bounce-back",
     activity: "Activity",
     queues: "Queues & sets",
     boards: "Final boards",
+    variety: "Comfort comp vs experimentation",
+    "memorable-board": "Memorable board",
     effectiveness: "Units & trio results",
     carry: "Carry & builds",
     endgame: "Endgame playstyle",
@@ -39,6 +43,10 @@ function count(value: number) {
 
 function games(value: number) {
     return `${count(value)} ${value === 1 ? "game" : "games"}`;
+}
+
+function place(value: number) {
+    return PLACES[value - 1] ?? `Place ${count(value)}`;
 }
 
 function duration(seconds: number) {
@@ -127,6 +135,29 @@ function Placements({ summary }: { summary: RecapSummary }) {
         </dl>
         <p className="recap-caption">Placement streaks count consecutive recorded games in the selected scope.</p>
         {!records && <p className="recap-caption">Top-four and play-day streaks and the longest game are unavailable in this snapshot.</p>}
+    </Chapter>;
+}
+
+function BounceBack({ stats }: { stats?: Stories["bounceBack"] }) {
+    return <Chapter id="bounce-back">
+        {!stats ? <p className="recap-caption">Bounce-back stats are unavailable in this snapshot.</p>
+            : !stats.chances ? <p className="recap-caption">No recorded 7th- or 8th-place finish was followed by another recorded game in this scope.</p>
+            : <>
+                <p className="recap-caption">How you placed in the next recorded game in this scope after finishing 7th or 8th.</p>
+                <dl className="recap-metrics">
+                    <Metric label="Top-four rate" value={RATES.format(stats.topFour / stats.chances)}
+                        detail={`${count(stats.topFour)} of ${games(stats.chances)}`} />
+                    <Metric label="Wins" value={count(stats.wins)}
+                        detail={`${RATES.format(stats.wins / stats.chances)} of ${games(stats.chances)}`} />
+                </dl>
+                <Panel>
+                    <h3>Biggest recovery</h3>
+                    {stats.best ? <>
+                        <p className="recap-metric-value">{place(stats.best.from)} to {place(stats.best.to)}</p>
+                        <p className="recap-caption">Recovery match: <RecapDate at={stats.best.at} /></p>
+                    </> : <p className="recap-caption">None of these next games ended in the top four.</p>}
+                </Panel>
+            </>}
     </Chapter>;
 }
 
@@ -278,22 +309,27 @@ function Favorites({ label, rows, kind }: { label: string; rows: ReadonlyArray<F
     </Panel>;
 }
 
+function TrioUnits({ comp }: { comp: NonNullable<Comp> }) {
+    return <ul className="recap-trio" role="list" aria-label="Trio units">
+        {comp.units.map(unit => <li key={unit.id}>
+            <RecapIcon kind="unit" {...unit} setKey={comp.setKey} />
+            <span>{catalogLabel(unit.id, unit.name)}</span>
+        </li>)}
+    </ul>;
+}
+
 function Trio({ label, comp, empty }: { label: string; comp: Comp; empty: string }) {
     return <Panel>
         <h3>{label}</h3>
         {comp ? <>
-            <ul className="recap-trio" role="list">
-                {comp.units.map(unit => <li key={unit.id}>
-                    <RecapIcon kind="unit" id={unit.id} name={unit.name} iconPath={unit.iconPath} setKey={comp.setKey} />
-                    <span>{catalogLabel(unit.id, unit.name)}</span>
-                </li>)}
-            </ul>
+            <TrioUnits comp={comp} />
             <p className="recap-caption">{setLabel(comp.setKey)} · {games(comp.games)} · Avg. place {AVERAGES.format(comp.avgPlacement)}</p>
         </> : <p className="recap-caption">{empty}</p>}
     </Panel>;
 }
 
 function FinalBoards({ summary }: { summary: RecapSummary }) {
+    const showLegacySignature = !summary.analytics?.stories;
     return <Chapter id="boards">
         <p className="recap-caption">Your most common units, traits, and items from the boards Riot recorded at the end of each game.</p>
         <div className="recap-split-grid recap-split-grid--favorites">
@@ -301,11 +337,77 @@ function FinalBoards({ summary }: { summary: RecapSummary }) {
             <Favorites kind="trait" label="Traits" rows={summary.traits} />
             <Favorites kind="item" label="Items" rows={summary.items} />
         </div>
-        <div className="recap-split-grid">
-            <Trio label="Signature trio" comp={summary.signatureComp} empty="No final board reported three distinct equipped units." />
+        <div className={showLegacySignature ? "recap-split-grid" : undefined}>
+            {showLegacySignature && <Trio label="Signature trio" comp={summary.signatureComp} empty="No final board reported three distinct equipped units." />}
             <Trio label="Best-performing trio" comp={summary.bestComp} empty="No equipped trio appeared in at least three recorded games." />
         </div>
         <p className="recap-caption">Estimated comps group games by the three most-equipped distinct units on the final board in the same set, not by a complete lineup. Best-performing trios need at least three games and are ranked by average placement.</p>
+    </Chapter>;
+}
+
+function TrioResults({ row }: { row: NonNullable<Stories["variety"]["rare"]> }) {
+    return <p className="recap-caption">
+        Avg. place {AVERAGES.format(row.avgPlacement)} · Top four: {RATES.format(row.topFour / row.games)} ({count(row.topFour)} of {games(row.games)})
+    </p>;
+}
+
+function CompVariety({ stats, total }: { stats?: Stories["variety"]; total: number }) {
+    return <Chapter id="variety">
+        {!stats ? <p className="recap-caption">Comp variety stats are unavailable in this snapshot.</p>
+            : !stats.signature ? <p className="recap-caption">{count(stats.classifiedGames)} of {games(total)} could be classified: no recorded final board reported three distinct equipped units.</p>
+            : <>
+                <p className="recap-caption">
+                    {count(stats.distinctTrios)} distinct {stats.distinctTrios === 1 ? "trio" : "trios"} across {count(stats.classifiedGames)} of {games(total)}.
+                    {" "}Each trio is the three most-equipped distinct units on a final board, counted separately for each TFT set.
+                </p>
+                <div className="recap-split-grid">
+                    <Panel>
+                        <h3>Signature trio</h3>
+                        <TrioUnits comp={stats.signature} />
+                        <p className="recap-caption">
+                            {setLabel(stats.signature.setKey)} · {games(stats.signature.games)} · {RATES.format(stats.signature.games / stats.classifiedGames)} of classified games
+                        </p>
+                        <TrioResults row={stats.signature} />
+                    </Panel>
+                    <Panel>
+                        <h3>Other trios seen at most twice</h3>
+                        {stats.rare ? <>
+                            <p className="recap-caption">{games(stats.rare.games)} across those trios, excluding your signature trio.</p>
+                            <TrioResults row={stats.rare} />
+                        </> : <p className="recap-caption">No other estimated trio appeared just once or twice in this scope.</p>}
+                    </Panel>
+                </div>
+            </>}
+    </Chapter>;
+}
+
+function MemorableBoard({ stories }: { stories?: Stories }) {
+    const board = stories?.memorableBoard;
+    return <Chapter id="memorable-board">
+        {!stories ? <p className="recap-caption">Memorable board stats are unavailable in this snapshot.</p>
+            : !board ? <p className="recap-caption">No 3-star units were reported on the recorded final rosters in this scope.</p>
+            : <Panel>
+                <h3>{count(board.threeStars)} 3-star {board.threeStars === 1 ? "unit" : "units"}</h3>
+                <p className="recap-caption">{place(board.placement)} · {setLabel(board.setKey)} · <RecapDate at={board.at} /></p>
+                <p className="recap-caption">Your recorded final roster with the most 3-star units. This isn’t a replay and doesn’t show tile positions.</p>
+                <ul className="recap-board" role="list" aria-label="Final roster">
+                    {board.units.map(({ tier, equipped, items, ...unit }, index) => <li className="recap-board-unit" key={`${unit.id}:${index}`}>
+                        <RecapIcon kind="unit" {...unit} setKey={board.setKey} />
+                        <div>
+                            <strong>{catalogLabel(unit.id, unit.name)}</strong>
+                            <p className="recap-board-tier" data-tier={tier}>{count(tier)}-star</p>
+                        </div>
+                        {items?.length ? <ul className="recap-build-items recap-board-equipment" role="list" aria-label="Items">
+                            {items.map((item, itemIndex) => <li key={`${item.id}:${itemIndex}`}>
+                                <RecapIcon kind="item" {...item} setKey={board.setKey} />
+                                <span>{catalogLabel(item.id, item.name)}</span>
+                            </li>)}
+                        </ul> : equipped > 0 && <p className="recap-caption recap-board-equipment">
+                            {count(equipped)} equipped {equipped === 1 ? "item" : "items"} · Item details unavailable
+                        </p>}
+                    </li>)}
+                </ul>
+            </Panel>}
     </Chapter>;
 }
 
@@ -508,6 +610,7 @@ export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
     const [scope, setScope] = useState<string | null>("year");
     const selected = bySet?.find(set => set.setKey === scope);
     const summary = selected?.summary ?? snapshot.summary;
+    const stories = summary.analytics?.stories;
     const lastIncludedAt = through - 1;
     const hasGames = summary.games > 0;
     const url = recapUrl(snapshot, hydrated ? window.location.origin : undefined);
@@ -537,9 +640,12 @@ export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
                 </Panel>}
                 {hasGames ? <>
                     <Placements summary={summary} />
+                    <BounceBack stats={stories?.bounceBack} />
                     <Activity summary={summary} lastIncludedAt={lastIncludedAt} />
                     <QueuesAndSets summary={summary} />
                     <FinalBoards summary={summary} />
+                    <CompVariety stats={stories?.variety} total={summary.games} />
+                    <MemorableBoard stories={stories} />
                     <Effectiveness summary={summary} showSet={!selected} />
                     <CarryAndBuilds summary={summary} showSet={!selected} />
                     <EndgamePlaystyle summary={summary} />
