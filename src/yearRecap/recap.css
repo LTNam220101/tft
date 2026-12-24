@@ -98,22 +98,32 @@
 .recap-bar-value { font-size: .8125rem; font-weight: 700; }
 .recap-bookends { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; }
 
-.recap-monthly {
+.recap-monthly, .recap-ranked-table {
     width: 100%;
-    margin-block-start: .5rem;
     border-collapse: collapse;
     text-align: end;
     font-size: .8125rem;
     font-variant-numeric: tabular-nums;
 }
 
-.recap-monthly :is(th, td) {
+.recap-monthly { margin-block-start: .5rem; }
+
+:is(.recap-monthly, .recap-ranked-table) :is(th, td) {
     padding: .375rem clamp(.15rem, 1vw, .625rem);
     overflow-wrap: normal;
 }
-.recap-monthly thead { color: var(--tf-muted); }
-.recap-monthly tbody tr { border-top: 1px solid var(--tf-border); }
-.recap-monthly th:first-child { padding-inline-start: 0; text-align: start; }
+:is(.recap-monthly, .recap-ranked-table) thead { color: var(--tf-muted); }
+:is(.recap-monthly, .recap-ranked-table) tbody tr { border-top: 1px solid var(--tf-border); }
+:is(.recap-monthly, .recap-ranked-table) th:first-child { padding-inline-start: 0; text-align: start; }
+
+.recap-comparison-panel { display: grid; min-width: 0; gap: .625rem; }
+.recap-ranked-scroll { max-inline-size: 100%; overflow-x: auto; }
+.recap-ranked-table { min-inline-size: 26rem; }
+.recap-ranked-table :is(th, td) { padding-block: .5rem; }
+.recap-ranked-table :is(td, thead th) { white-space: nowrap; }
+.recap-ranked-table th:first-child { padding-inline-start: .5rem; }
+.recap-ranked-table tr[data-best] { background: var(--tf-recessed); }
+.recap-ranked-winner { display: block; color: var(--tf-accent); font-size: .75rem; }
 
 .recap-heatmap-peak {
     margin-block: .625rem;
@@ -190,6 +200,29 @@
 .recap-build-items li { display: flex; align-items: center; gap: .375rem; min-width: 0; font-size: .75rem; }
 .recap-build-items .recap-roster-icon { width: 1.625rem; height: 1.625rem; }
 
+.recap-build-pair-heading { display: flex; align-items: center; gap: .625rem; }
+.recap-build-choices { display: grid; grid-template-columns: minmax(0, 1fr); gap: .625rem; }
+.recap-build-choices > li {
+    display: grid;
+    grid-template-rows: auto 1fr auto;
+    gap: .5rem;
+    min-width: 0;
+    padding: .625rem;
+    border-radius: var(--tf-control-radius);
+    background: var(--tf-recessed);
+}
+.recap-build-choices h4 { font-size: .875rem; font-weight: 700; }
+.recap-build-choices .recap-build-items { align-content: start; margin-block-start: 0; }
+.recap-build-outcome {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: .375rem;
+    padding-block-start: .5rem;
+    border-block-start: 1px solid var(--tf-border);
+}
+.recap-build-outcome dt { color: var(--tf-muted); font-size: .75rem; }
+.recap-build-outcome dd { margin-block-start: .125rem; font-size: .875rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+
 .recap-ranking-note { margin-block-end: .625rem; }
 .recap-roster--ranked > li { align-items: flex-start; }
 .recap-roster--ranked .recap-build-items { margin-block: 0 .375rem; }
@@ -246,7 +279,8 @@
 }
 
 @media (min-width: 34rem) {
-    .recap-split-grid, .recap-facts, .recap-lookup-fields, .recap-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .recap-split-grid, .recap-facts, .recap-lookup-fields, .recap-board, .recap-build-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .recap-ranked-scroll-note { display: none; }
     .recap-split-grid--favorites { grid-template-columns: minmax(0, 1fr); }
     .recap-lookup-fields button { justify-self: start; }
     .recap-notice .recap-facts { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }

@@ -356,13 +356,17 @@ async function summarize(ctx: ActionCtx, id: Id<'tftYearRecaps'>, work: Pick<Rec
 }
 
 function hasCurrentAnalytics(snapshot: RecapSnapshot) {
-    return snapshot.summary.analytics?.stories !== undefined &&
-        snapshot.bySet?.every(set => set.summary.analytics?.stories !== undefined) === true
+    const complete = ({ analytics }: RecapSnapshot['summary']) => analytics?.stories !== undefined && analytics.comparisons !== undefined
+    return complete(snapshot.summary) && snapshot.bySet?.every(set => complete(set.summary)) === true
 }
 
 function mergeAnalytics(current: RecapSnapshot['summary'], rebuilt: RecapSnapshot['summary']) {
     if (!current.analytics) return rebuilt.analytics
-    return { ...current.analytics, stories: rebuilt.analytics?.stories }
+    return {
+        ...current.analytics,
+        stories: current.analytics.stories ?? rebuilt.analytics?.stories,
+        comparisons: current.analytics.comparisons ?? rebuilt.analytics?.comparisons,
+    }
 }
 
 export const scheduleAnalyticsRebuild = internalMutation({
