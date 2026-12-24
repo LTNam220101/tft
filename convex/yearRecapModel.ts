@@ -80,6 +80,15 @@ const stories = v.object({
         units: v.array(v.object({ ...asset.fields, tier: v.number(), equipped: v.number(), items: v.optional(v.array(asset)) })),
     })),
 })
+const comparisons = v.object({
+    builds: v.array(v.object({
+        unit: asset,
+        setKey: v.string(),
+        builds: v.array(v.object({ items: v.array(asset), ...trioPerformance.fields })),
+    })),
+    rankedSets: v.array(v.object(performance)),
+    bestSetKey: nullableString,
+})
 const analytics = v.object({
     monthly: v.array(v.object({ month: v.number(), games: v.number(), placementTotal: v.number(), topFour: v.number(), wins: v.number() })),
     heatmap: v.array(v.number()),
@@ -93,6 +102,7 @@ const analytics = v.object({
         trios: v.array(v.object({ units: v.array(asset), ...performance })),
     }),
     stories: v.optional(stories),
+    comparisons: v.optional(comparisons),
 })
 
 const summary = v.object({

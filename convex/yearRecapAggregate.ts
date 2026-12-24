@@ -9,6 +9,8 @@ type UnitUsage = Usage & Results & { threeStars: number }
 type Comp = Results & { ids: Array<string>; setKey: string | null }
 type Analytics = NonNullable<RecapSummary['analytics']>
 type Stories = NonNullable<Analytics['stories']>
+type Comparisons = NonNullable<Analytics['comparisons']>
+type RankedSets = Comparisons['rankedSets']
 type Unit = RecapMatch['units'][number]
 type AssetKind = 'units' | 'traits' | 'items'
 type ResolveAsset = (setKey: string | null, id: string, kind: AssetKind) => { id: string; name?: string; iconPath?: string }
@@ -16,6 +18,7 @@ type Loadouts = NonNullable<RecapMatch['details']>['loadouts']
 type BoardCandidate = Pick<RecapMatch, 'at' | 'setKey' | 'placement' | 'units'> & { threeStars: number; loadouts: Loadouts | undefined }
 type CarryUnit = { id: string; setKey: string | null }
 type CarryBuild = CarryUnit & { itemIds: Array<string> }
+type BuildPerformance = CarryBuild & Performance
 type PreparedCarry = { units: Map<string, CarryUnit>; builds: Map<string, CarryBuild> }
 type PreparedMatch = {
     units: Map<string, Unit>
@@ -31,12 +34,15 @@ type PreparedMatch = {
 }
 type ScopeAccumulator = {
     add: (match: RecapMatch, prepared: PreparedMatch) => void
-    finish: (asset: ResolveAsset) => RecapSummary
+    finish: (asset: ResolveAsset, rankedSets: RankedSets, bestSetKey: string | null) => RecapSummary
 }
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
 const MAX_RARE_GAMES = 2
+const MIN_BUILD_GAMES = 3
+const MIN_RANKED_GAMES = 10
+const RANKED_TFT_QUEUE_ID = 1100
 
 function tally<TKey>(counts: Map<TKey, number>, key: TKey) {
     const count = (counts.get(key) ?? 0) + 1
@@ -62,6 +68,10 @@ function recordResult(row: Results, placement: number, isTopFour: boolean, isWin
     if (isWin) row.wins++
 }
 
+function compareKeys(a: string, b: string) {
+    return a < b ? -1 : a > b ? 1 : 0
+}
+
 function topEfficiency<T extends Results, TFields extends object>(counts: Map<string, T>, minGames: number, format: (row: T) => TFields) {
     const ranked: Array<[string, T]> = []
     for (const entry of counts) if (entry[1].games >= minGames) ranked.push(entry)
@@ -69,7 +79,7 @@ function topEfficiency<T extends Results, TFields extends object>(counts: Map<st
         b.topFour / b.games - a.topFour / a.games ||
         a.placement / a.games - b.placement / b.games ||
         b.games - a.games ||
-        (aKey < bKey ? -1 : aKey > bKey ? 1 : 0),
+        compareKeys(aKey, bKey),
     )
     return ranked.slice(0, 5).map(([, row]) => ({
         ...format(row), games: row.games, avgPlacement: row.placement / row.games, topFour: row.topFour, wins: row.wins,
@@ -114,16 +124,46 @@ function recordCarries<T>(counts: Map<string, T & Performance>, entries: Map<str
     }
 }
 
-function topCarries<T extends Performance, TAssetFields extends object>(counts: Map<string, T>, format: (row: T) => TAssetFields) {
-    const ranked = [...counts].sort(([aKey, a], [bKey, b]) => favor(a, b) || (aKey < bKey ? -1 : aKey > bKey ? 1 : 0))
+function rankCarries<T extends Performance>(counts: Map<string, T>) {
+    return [...counts].sort(([aKey, a], [bKey, b]) => favor(a, b) || compareKeys(aKey, bKey))
+}
+
+function topCarries<T extends Performance, TAssetFields extends object>(ranked: Array<[string, T]>, format: (row: T) => TAssetFields) {
     return ranked.slice(0, 5).map(([, row]) => ({
         ...format(row), games: row.games, avgPlacement: row.placement / row.games, topFour: row.topFour,
     }))
 }
 
+function compareBuilds(ranked: Array<[string, BuildPerformance]>, asset: ResolveAsset): Comparisons['builds'] {
+    const firstByUnit = new Map<string, BuildPerformance | null>()
+    const pairs: Array<{ key: string; setKey: string; first: BuildPerformance; second: BuildPerformance }> = []
+    for (const [, build] of ranked) {
+        if (build.games < MIN_BUILD_GAMES) break
+        const { id, setKey } = build
+        if (setKey === null) continue
+        const key = JSON.stringify([setKey, id])
+        const first = firstByUnit.get(key)
+        if (first === undefined) {
+            firstByUnit.set(key, build)
+        } else if (first !== null) {
+            pairs.push({ key, setKey, first, second: build })
+            // Already paired from the two highest-frequency builds.
+            firstByUnit.set(key, null)
+        }
+    }
+    pairs.sort((a, b) => (b.first.games + b.second.games) - (a.first.games + a.second.games) || compareKeys(a.key, b.key))
+    return pairs.slice(0, 5).map(({ setKey, first, second }) => ({
+        unit: asset(setKey, first.id, 'units'),
+        setKey,
+        builds: [first, second].map(({ itemIds, games, placement, topFour }) => ({
+            items: itemIds.map(id => asset(setKey, id, 'items')), games, avgPlacement: placement / games, topFour,
+        })),
+    }))
+}
+
 function createDetailsAccumulator() {
     let gamesWithBoards = 0, goldGames = 0, goldTotal = 0, goldMax = 0
-    const units = new Map<string, CarryUnit & Performance>(), builds = new Map<string, CarryBuild & Performance>()
+    const units = new Map<string, CarryUnit & Performance>(), builds = new Map<string, BuildPerformance>()
     const levels = new Map<number, number>(), rounds = new Map<number, number>()
     return {
         add({ details, placement }: RecapMatch, carry: PreparedCarry | null) {
@@ -143,14 +183,15 @@ function createDetailsAccumulator() {
                 }
             }
         },
-        finish(asset: ResolveAsset): Pick<RecapSummary, 'carry' | 'endgame'> {
-            return {
+        finish(asset: ResolveAsset) {
+            const rankedBuilds = rankCarries(builds)
+            const summary: Pick<RecapSummary, 'carry' | 'endgame'> = {
                 ...(gamesWithBoards > 0 && { carry: {
                     gamesWithBoards,
-                    units: topCarries(units, ({ id, setKey }) => ({
+                    units: topCarries(rankCarries(units), ({ id, setKey }) => ({
                         ...asset(setKey, id, 'units'), setKey,
                     })),
-                    builds: topCarries(builds, ({ id, setKey, itemIds }) => ({
+                    builds: topCarries(rankedBuilds, ({ id, setKey, itemIds }) => ({
                         unit: asset(setKey, id, 'units'), items: itemIds.map(itemId => asset(setKey, itemId, 'items')), setKey,
                     })),
                 } }),
@@ -161,6 +202,7 @@ function createDetailsAccumulator() {
                     goldOnLoss: goldGames > 0 ? { games: goldGames, total: goldTotal, max: goldMax } : null,
                 } }),
             }
+            return { summary, buildComparisons: compareBuilds(rankedBuilds, asset) }
         },
     }
 }
@@ -292,7 +334,7 @@ function createScopeAccumulator(): ScopeAccumulator {
             }
             recordResult(comp, placement, isTopFour, isWin)
         },
-        finish(asset) {
+        finish(asset, rankedSets, bestSetKey) {
             function favorites<T extends Usage, TFields extends object>(counts: Map<string, T>, format: (row: T) => TFields) {
                 return [...counts.values()].sort((a, b) => favor(a, b) || a.id.localeCompare(b.id)).slice(0, 5)
                     .map(row => ({
@@ -325,6 +367,7 @@ function createScopeAccumulator(): ScopeAccumulator {
                 rareTopFour -= signature.topFour
             }
             const signatureComp = signature && formatComp(signature)
+            const { summary, buildComparisons } = details.finish(asset)
             return {
                 games, durationSeconds, timedGames, wins, topFour, placementTotal, placements,
                 months: monthly.map(row => row.games),
@@ -336,8 +379,9 @@ function createScopeAccumulator(): ScopeAccumulator {
                 traits: favorites(traits, ({ id, setKey }) => asset(setKey, id, 'traits')),
                 items: favorites(items, ({ id, setKey }) => asset(setKey, id, 'items')),
                 signatureComp, bestComp: best && formatComp(best),
-                ...details.finish(asset),
+                ...summary,
                 analytics: {
+                    comparisons: { builds: buildComparisons, rankedSets, bestSetKey },
                     monthly: monthly.flatMap((row, month) => row.games > 0 ? [{
                         month, games: row.games, placementTotal: row.placement, topFour: row.topFour, wins: row.wins,
                     }] : [],
@@ -369,6 +413,7 @@ function createScopeAccumulator(): ScopeAccumulator {
 export function createRecapAccumulator() {
     const year = createScopeAccumulator()
     const sets = new Map<string | null, ScopeAccumulator>()
+    const rankedBySet = new Map<string | null, Results>()
     return {
         add(match: RecapMatch) {
             let set = sets.get(match.setKey)
@@ -399,6 +444,14 @@ export function createRecapAccumulator() {
             }
             year.add(match, prepared)
             set.add(match, prepared)
+            if (match.queueId === RANKED_TFT_QUEUE_ID) {
+                let results = rankedBySet.get(match.setKey)
+                if (!results) {
+                    results = { games: 0, placement: 0, topFour: 0, wins: 0 }
+                    rankedBySet.set(match.setKey, results)
+                }
+                recordResult(results, match.placement, match.placement <= 4, match.placement === 1)
+            }
         },
         catalogKeys() {
             return [...sets.keys()].filter(key => key !== null)
@@ -410,9 +463,25 @@ export function createRecapAccumulator() {
                 const row = kind === 'units' ? catalog?.champions.get(id) : kind === 'traits' ? catalog?.traits.get(id) : catalog?.getItem(id)
                 return { id, ...(row?.name && { name: row.name }), ...(row?.iconPath && { iconPath: row.iconPath }) }
             }
+            const rankedSets: RankedSets = []
             const bySet = [...sets].sort(([a], [b]) => a === null ? 1 : b === null ? -1 : a.localeCompare(b, 'en', { numeric: true }))
-                .map(([setKey, set]) => ({ setKey, summary: set.finish(asset) }))
-            return { summary: year.finish(asset), bySet }
+                .map(([setKey, set]) => {
+                    const results = rankedBySet.get(setKey)
+                    if (!results) return { setKey, summary: set.finish(asset, [], null) }
+                    const { games, placement, topFour, wins } = results
+                    const row = { setKey, games, avgPlacement: placement / games, topFour, wins }
+                    rankedSets.push(row)
+                    return { setKey, summary: set.finish(asset, [row], null) }
+                })
+            rankedSets.sort((a, b) =>
+                b.topFour / b.games - a.topFour / a.games ||
+                b.wins / b.games - a.wins / a.games ||
+                a.avgPlacement - b.avgPlacement ||
+                b.games - a.games ||
+                (a.setKey === b.setKey ? 0 : a.setKey === null ? 1 : b.setKey === null ? -1 : compareKeys(a.setKey, b.setKey)),
+            )
+            const bestSetKey = rankedSets.find(row => row.setKey !== null && row.games >= MIN_RANKED_GAMES)?.setKey ?? null
+            return { summary: year.finish(asset, rankedSets, bestSetKey), bySet }
         },
     }
 }

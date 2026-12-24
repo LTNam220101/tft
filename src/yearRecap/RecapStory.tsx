@@ -28,11 +28,13 @@ const SECTIONS = {
     "bounce-back": "Bounce-back",
     activity: "Activity",
     queues: "Queues & sets",
+    "best-ranked-set": "Best Ranked set",
     boards: "Final boards",
     variety: "Comfort comp vs experimentation",
     "memorable-board": "Memorable board",
     effectiveness: "Units & trio results",
     carry: "Carry & builds",
+    "build-comparison": "Build comparison",
     endgame: "Endgame playstyle",
     coverage: "Yearly data coverage",
 };
@@ -293,6 +295,51 @@ function QueuesAndSets({ summary }: { summary: RecapSummary }) {
     </Chapter>;
 }
 
+function BestRankedSet({ summary, yearly }: { summary: RecapSummary; yearly: boolean }) {
+    const comparisons = summary.analytics?.comparisons;
+    return <Chapter id="best-ranked-set">
+        <Panel className="recap-comparison-panel">
+            <p className="recap-caption">Standard Ranked TFT games only. Other queues, including Double Up, are excluded.</p>
+            {!comparisons ? <p className="recap-caption">Ranked set stats are unavailable in this snapshot.</p>
+                : !comparisons.rankedSets.length ? <p className="recap-caption">No standard Ranked TFT games were recorded in this scope.</p>
+                : <>
+                    {yearly && <p className="recap-caption">
+                        Sets are sorted by highest top-four rate, then highest win rate, better average placement and more games. Only known sets with at least 10 Ranked games qualify for Best set.
+                        {comparisons.bestSetKey === null && " No set qualified in this snapshot."}
+                    </p>}
+                    <p className="recap-caption recap-ranked-scroll-note">Scroll sideways if needed to see every column.</p>
+                    <div className="recap-ranked-scroll" role="region" aria-label="Scrollable Ranked TFT results table" tabIndex={0}>
+                        <table className="recap-ranked-table">
+                            <caption className="sr-only">{yearly ? "Yearly Ranked TFT results by set" : "Ranked TFT results for the selected set"}</caption>
+                            <thead><tr>
+                                <th scope="col">Set</th>
+                                <th scope="col">Games</th>
+                                <th scope="col">Avg. place</th>
+                                <th scope="col">Top-four rate</th>
+                                <th scope="col">Win rate</th>
+                            </tr></thead>
+                            <tbody>
+                                {comparisons.rankedSets.map(row => {
+                                    const best = yearly && row.setKey !== null && row.setKey === comparisons.bestSetKey;
+                                    return <tr key={row.setKey ?? "unknown"} data-best={best ? "" : undefined}>
+                                        <th scope="row">
+                                            {setLabel(row.setKey)}
+                                            {best && <strong className="recap-ranked-winner">Best set</strong>}
+                                        </th>
+                                        <td>{count(row.games)}</td>
+                                        <td>{AVERAGES.format(row.avgPlacement)}</td>
+                                        <td>{RATES.format(row.topFour / row.games)}</td>
+                                        <td>{RATES.format(row.wins / row.games)}</td>
+                                    </tr>;
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </>}
+        </Panel>
+    </Chapter>;
+}
+
 function Favorites({ label, rows, kind }: { label: string; rows: ReadonlyArray<Favorite>; kind: "unit" | "trait" | "item" }) {
     return <Panel>
         <h3>{label}</h3>
@@ -513,6 +560,46 @@ function CarryAndBuilds({ summary, showSet }: { summary: RecapSummary; showSet: 
     </Chapter>;
 }
 
+function BuildComparison({ summary, showSet }: { summary: RecapSummary; showSet: boolean }) {
+    const pairs = summary.analytics?.comparisons?.builds;
+    return <Chapter id="build-comparison">
+        {!pairs ? <Panel><p className="recap-caption">Build comparisons are unavailable in this snapshot.</p></Panel>
+            : <>
+                <p className="recap-caption">
+                    Up to five pairs of the two most-used exact builds for the same fully equipped unit in the same known set, ordered by combined game count. Each build needs at least three games.
+                </p>
+                <p className="recap-caption">
+                    A match counts once per build and can count for both if different copies used both builds. These results describe recorded final boards; they don’t show that a build caused a better finish.
+                </p>
+                {pairs.length ? pairs.map(({ unit, setKey, builds }) => <Panel key={JSON.stringify([setKey, unit.id])} className="recap-comparison-panel">
+                    <div className="recap-build-pair-heading">
+                        <RecapIcon kind="unit" {...unit} setKey={setKey} />
+                        <div>
+                            <h3>{catalogLabel(unit.id, unit.name)}</h3>
+                            {showSet && <p className="recap-caption">{setLabel(setKey)}</p>}
+                        </div>
+                    </div>
+                    <ol className="recap-build-choices" role="list">
+                        {builds.map((build, index) => <li key={JSON.stringify(build.items.map(item => item.id))}>
+                            <h4>{index === 0 ? "Most used" : "Second most used"}</h4>
+                            <ul className="recap-build-items" role="list" aria-label="Exact items">
+                                {build.items.map((item, itemIndex) => <li key={`${item.id}:${itemIndex}`}>
+                                    <RecapIcon kind="item" {...item} setKey={setKey} />
+                                    <span>{catalogLabel(item.id, item.name)}</span>
+                                </li>)}
+                            </ul>
+                            <dl className="recap-build-outcome">
+                                <div><dt>Games</dt><dd>{count(build.games)}</dd></div>
+                                <div><dt>Avg. place</dt><dd>{AVERAGES.format(build.avgPlacement)}</dd></div>
+                                <div><dt>Top-four rate</dt><dd>{RATES.format(build.topFour / build.games)}</dd></div>
+                            </dl>
+                        </li>)}
+                    </ol>
+                </Panel>) : <Panel><p className="recap-caption">No unit in a known set had two exact builds that each appeared in at least three games in this scope.</p></Panel>}
+            </>}
+    </Chapter>;
+}
+
 function EndgamePlaystyle({ summary }: { summary: RecapSummary }) {
     const { endgame } = summary;
     if (!endgame) return <Chapter id="endgame">
@@ -643,11 +730,13 @@ export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
                     <BounceBack stats={stories?.bounceBack} />
                     <Activity summary={summary} lastIncludedAt={lastIncludedAt} />
                     <QueuesAndSets summary={summary} />
+                    <BestRankedSet summary={summary} yearly={!selected} />
                     <FinalBoards summary={summary} />
                     <CompVariety stats={stories?.variety} total={summary.games} />
                     <MemorableBoard stories={stories} />
                     <Effectiveness summary={summary} showSet={!selected} />
                     <CarryAndBuilds summary={summary} showSet={!selected} />
+                    <BuildComparison summary={summary} showSet={!selected} />
                     <EndgamePlaystyle summary={summary} />
                 </> : <Panel className="recap-zero">
                     <h2>No readable 2026 matches</h2>
