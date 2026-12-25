@@ -4,6 +4,8 @@ import type { Infer } from 'convex/values'
 export const RECAP_START = Date.UTC(2026, 0, 1) / 1000
 export const RECAP_END = Date.UTC(2027, 0, 1) / 1000
 export const RECAP_PAGE_SIZE = 50
+export const RECAP_RANKED_WINDOW = 20
+export const RECAP_SESSION_GAP_MINUTES = 90
 export const RECAP_BATCH_SIZE = 8
 // A measured batch takes ~12.6s with this delay, about 76 of the key's 100 requests per 2 minutes.
 // Player Stats shares the same key, so keep headroom for it.
@@ -89,6 +91,27 @@ const comparisons = v.object({
     rankedSets: v.array(v.object(performance)),
     bestSetKey: nullableString,
 })
+const rankedWindow = v.object({ ...trioPerformance.fields, wins: v.number(), firstAt: v.number(), lastAt: v.number() })
+const sessionOutcome = v.object({ observed: v.number(), continued: v.number() })
+const habits = v.object({
+    rankedProgress: v.union(
+        v.object({ totalRanked: v.number(), early: rankedWindow, late: rankedWindow }),
+        v.object({ totalRanked: v.number(), early: v.null(), late: v.null() }),
+    ),
+    sessions: v.object({
+        count: v.number(),
+        mostGames: v.number(),
+        longest: v.union(v.null(), v.object({
+            startedAt: v.number(),
+            lastMatchAt: v.number(),
+            games: v.number(),
+            spanSeconds: v.number(),
+            estimatedEnd: v.boolean(),
+        })),
+        afterWins: sessionOutcome,
+        afterNonWins: sessionOutcome,
+    }),
+})
 const analytics = v.object({
     monthly: v.array(v.object({ month: v.number(), games: v.number(), placementTotal: v.number(), topFour: v.number(), wins: v.number() })),
     heatmap: v.array(v.number()),
@@ -103,6 +126,7 @@ const analytics = v.object({
     }),
     stories: v.optional(stories),
     comparisons: v.optional(comparisons),
+    habits: v.optional(habits),
 })
 
 const summary = v.object({
