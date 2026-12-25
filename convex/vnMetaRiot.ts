@@ -1,6 +1,6 @@
 import type { MetaBoard, MetaMatch, SampleCohort } from './vnMetaModel'
 
-export const VN_META_INTERVAL_HOURS = 2
+export const VN_META_INTERVAL_HOURS = 12
 export const VN_META_INTERVAL_MS = VN_META_INTERVAL_HOURS * 60 * 60 * 1000
 export const VN_META_MAX_DETAILS = 24
 

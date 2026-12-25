@@ -211,7 +211,7 @@ export const collect = internalAction({
             const [{ catalog, uniqueTraits }, rejected, ...slices] = await Promise.all([
                 ctx.runQuery(internal.vnMeta.getCollectionCatalog, { setKey }),
                 ctx.runQuery(internal.vnMeta.loadRejectedIds, { ...scope, ids: [...candidates.keys()] }),
-                // Bound each query by collection day (at most 12 published jobs/day), independent of game day.
+                // Bound each query by collection day, independently of game day.
                 ...Array.from({ length: 7 }, (_, day) => {
                     const from = cutoff + day * META_DAY_MS
                     return ctx.runQuery(internal.vnMeta.loadMatchSlice, { ...scope, from, to: from + META_DAY_MS, cutoff })
