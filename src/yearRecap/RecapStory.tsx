@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { useHydrated } from "@tanstack/react-router";
+import { RECAP_RANKED_WINDOW, RECAP_SESSION_GAP_MINUTES } from "../../convex/yearRecapModel";
 import { RecapFrame, RecapSearchLink, recapRegion, recapUrl } from "./RecapFrame";
 import { RecapIcon } from "./RecapIcon";
 import type { ReactNode } from "react";
@@ -12,6 +13,8 @@ type Comp = RecapSummary["signatureComp"];
 type CarryStats = Pick<NonNullable<RecapSummary["carry"]>["units"][number], "setKey" | "games" | "avgPlacement" | "topFour">;
 type Analytics = NonNullable<RecapSummary["analytics"]>;
 type Stories = NonNullable<Analytics["stories"]>;
+type Habits = NonNullable<Analytics["habits"]>;
+type RankedWindowStats = NonNullable<Habits["rankedProgress"]["early"]>;
 type EfficiencyStats = Omit<Analytics["efficiency"]["units"][number], "unit">;
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
@@ -27,8 +30,10 @@ const SECTIONS = {
     placements: "Placements",
     "bounce-back": "Bounce-back",
     activity: "Activity",
+    "play-sessions": "Play sessions",
     queues: "Queues & sets",
     "best-ranked-set": "Best Ranked set",
+    "ranked-progress": "Ranked progress",
     boards: "Final boards",
     variety: "Comfort comp vs experimentation",
     "memorable-board": "Memorable board",
@@ -260,6 +265,65 @@ function Activity({ summary, lastIncludedAt }: { summary: RecapSummary; lastIncl
     </Chapter>;
 }
 
+function SessionOutcome({ label, stats }: { label: string; stats: Habits["sessions"]["afterWins"] }) {
+    const { observed, continued } = stats;
+    const ended = observed - continued;
+    return <Panel className="recap-habit-panel">
+        <h4>{label}</h4>
+        {observed > 0 ? <>
+            <p className="recap-caption">Based on {games(observed)} with a next recorded match.</p>
+            <dl className="recap-habit-breakdown">
+                <div><dt>Kept playing</dt><dd>{count(continued)} · {RATES.format(continued / observed)}</dd></div>
+                <div><dt>Session ended</dt><dd>{count(ended)} · {RATES.format(ended / observed)}</dd></div>
+            </dl>
+        </> : <p className="recap-caption">No games in this group had a next recorded match in this scope.</p>}
+    </Panel>;
+}
+
+function PlaySessions({ stats, total, setKey }: { stats?: Habits["sessions"]; total: number; setKey?: string | null }) {
+    if (!stats) return <Chapter id="play-sessions">
+        <Panel><p className="recap-caption">Play session stats are unavailable in this snapshot.</p></Panel>
+    </Chapter>;
+
+    const { count: sessions, mostGames, longest, afterWins, afterNonWins } = stats;
+    return <Chapter id="play-sessions">
+        <p className="recap-caption">
+            Includes all recorded queues {setKey === undefined ? "in 2026, across sets" : `in ${setLabel(setKey)}`}.
+            {" "}A gap of {RECAP_SESSION_GAP_MINUTES} minutes or more between recorded match starts begins a new session.
+        </p>
+        <dl className="recap-metrics">
+            <Metric label="Sessions" value={count(sessions)} />
+            {sessions > 0 && <>
+                <Metric label="Avg. games per session" value={AVERAGES.format(total / sessions)} />
+                <Metric label="Most games in one session" value={count(mostGames)} />
+            </>}
+        </dl>
+        {longest && <Panel className="recap-habit-panel">
+            <h3>Longest recorded session span</h3>
+            <p className="recap-metric-value">{longest.estimatedEnd ? `About ${duration(longest.spanSeconds)}`
+                : longest.spanSeconds > 0 ? `At least ${duration(longest.spanSeconds)}` : "Duration unknown"}</p>
+            <p className="recap-caption">
+                {games(longest.games)} · First start: <RecapDate at={longest.startedAt} time />
+                {longest.games > 1 && <> · Last start: <RecapDate at={longest.lastMatchAt} time /></>}
+            </p>
+            <p className="recap-caption">
+                {longest.estimatedEnd ? "The end is estimated using your time played in the last match."
+                    : "The last match has no recorded time played, so the span only covers the recorded starts."}
+                {" "}A session can include breaks; this is not continuous playtime.
+            </p>
+        </Panel>}
+        <h3>One more game?</h3>
+        <p className="recap-caption">
+            “Session ended” means the next recorded match started {RECAP_SESSION_GAP_MINUTES} minutes or more later.
+            The last recorded match in this scope is left out because there’s no next start to compare.
+        </p>
+        <div className="recap-split-grid">
+            <SessionOutcome label="After a win (1st place)" stats={afterWins} />
+            <SessionOutcome label="After a non-win" stats={afterNonWins} />
+        </div>
+    </Chapter>;
+}
+
 function Splits<TRow extends { games: number }>({ rows, getKey, getLabel, total }: {
     rows: ReadonlyArray<TRow>;
     getKey: (row: TRow) => string;
@@ -337,6 +401,40 @@ function BestRankedSet({ summary, yearly }: { summary: RecapSummary; yearly: boo
                     </div>
                 </>}
         </Panel>
+    </Chapter>;
+}
+
+function RankedWindow({ label, stats }: { label: string; stats: RankedWindowStats }) {
+    return <Panel className="recap-habit-panel">
+        <h3>{label} {games(stats.games)}</h3>
+        <p className="recap-caption"><RecapDate at={stats.firstAt} /> – <RecapDate at={stats.lastAt} /> (UTC)</p>
+        <dl className="recap-habit-breakdown">
+            <div><dt>Avg. placement</dt><dd>{AVERAGES.format(stats.avgPlacement)}</dd></div>
+            <div><dt>Top-four finishes</dt><dd>{count(stats.topFour)} · {RATES.format(stats.topFour / stats.games)}</dd></div>
+            <div><dt>Wins</dt><dd>{count(stats.wins)} · {RATES.format(stats.wins / stats.games)}</dd></div>
+        </dl>
+    </Panel>;
+}
+
+function RankedProgress({ stats, setKey }: { stats?: Habits["rankedProgress"]; setKey?: string | null }) {
+    return <Chapter id="ranked-progress">
+        <p className="recap-caption">
+            Standard Ranked TFT only {setKey === undefined ? "in 2026" : `in ${setLabel(setKey)}`}. Other queues, including Double Up, are excluded.
+        </p>
+        {!stats ? <Panel><p className="recap-caption">Ranked progress stats are unavailable in this snapshot.</p></Panel>
+            : stats.early === null ? <Panel className="recap-habit-panel">
+                <p>{games(stats.totalRanked)} recorded in standard Ranked.</p>
+                <p className="recap-caption">At least {RECAP_RANKED_WINDOW * 2} are needed to compare the first and latest {RECAP_RANKED_WINDOW} without overlap.</p>
+            </Panel> : <>
+                <div className="recap-split-grid">
+                    <RankedWindow label="First" stats={stats.early} />
+                    <RankedWindow label="Latest" stats={stats.late} />
+                </div>
+                <p className="recap-caption">
+                    The two windows don’t overlap. {count(stats.totalRanked)} standard Ranked games were recorded in this scope.
+                    {setKey === undefined && " The windows may cover different sets or patches; the results describe the two periods."}
+                </p>
+            </>}
     </Chapter>;
 }
 
@@ -698,6 +796,7 @@ export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
     const selected = bySet?.find(set => set.setKey === scope);
     const summary = selected?.summary ?? snapshot.summary;
     const stories = summary.analytics?.stories;
+    const habits = summary.analytics?.habits;
     const lastIncludedAt = through - 1;
     const hasGames = summary.games > 0;
     const url = recapUrl(snapshot, hydrated ? window.location.origin : undefined);
@@ -729,8 +828,10 @@ export function RecapStory({ snapshot }: { snapshot: PublicRecap }) {
                     <Placements summary={summary} />
                     <BounceBack stats={stories?.bounceBack} />
                     <Activity summary={summary} lastIncludedAt={lastIncludedAt} />
+                    <PlaySessions stats={habits?.sessions} total={summary.games} setKey={selected?.setKey} />
                     <QueuesAndSets summary={summary} />
                     <BestRankedSet summary={summary} yearly={!selected} />
+                    <RankedProgress stats={habits?.rankedProgress} setKey={selected?.setKey} />
                     <FinalBoards summary={summary} />
                     <CompVariety stats={stories?.variety} total={summary.games} />
                     <MemorableBoard stories={stories} />

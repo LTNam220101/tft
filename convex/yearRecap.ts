@@ -356,7 +356,8 @@ async function summarize(ctx: ActionCtx, id: Id<'tftYearRecaps'>, work: Pick<Rec
 }
 
 function hasCurrentAnalytics(snapshot: RecapSnapshot) {
-    const complete = ({ analytics }: RecapSnapshot['summary']) => analytics?.stories !== undefined && analytics.comparisons !== undefined
+    const complete = ({ analytics }: RecapSnapshot['summary']) =>
+        analytics?.stories !== undefined && analytics.comparisons !== undefined && analytics.habits !== undefined
     return complete(snapshot.summary) && snapshot.bySet?.every(set => complete(set.summary)) === true
 }
 
@@ -366,6 +367,7 @@ function mergeAnalytics(current: RecapSnapshot['summary'], rebuilt: RecapSnapsho
         ...current.analytics,
         stories: current.analytics.stories ?? rebuilt.analytics?.stories,
         comparisons: current.analytics.comparisons ?? rebuilt.analytics?.comparisons,
+        habits: current.analytics.habits ?? rebuilt.analytics?.habits,
     }
 }
 
