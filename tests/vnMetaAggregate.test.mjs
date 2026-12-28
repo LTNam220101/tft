@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildMetaSnapshots } from '../convex/vnMetaAggregate.ts'
+import {
+  advanceMetaRollup, canReuseMetaRollup, createMetaRollup, getMetaSnapshots, hasMetaMatch, packMetaRollup, unpackMetaRollup,
+} from '../convex/vnMetaAggregate.ts'
 
 const DAY_MS = 86_400_000
 const NOW = 1_800_000_000_000
@@ -11,7 +13,7 @@ const board = (placement, units = [unit('Unit')], traits = []) => ({ placement, 
 const match = (id, gameDateTime, cohorts, boards = [board(1)], setKey = SET) => ({ id, gameDateTime, cohorts, boards, setKey })
 
 function snapshots(matches, exclusions) {
-  return new Map(buildMetaSnapshots(matches, SET, NOW, exclusions).map(row => [`${row.window}/${row.cohort}`, row]))
+  return new Map(getMetaSnapshots(createMetaRollup(matches, SET, NOW, exclusions)).map(row => [`${row.window}/${row.cohort}`, row]))
 }
 
 test('counts a shared match once overall and once for each ladder cohort in the applicable windows', () => {
@@ -141,4 +143,78 @@ test('keeps the most played rows at the catalogue limits without truncating samp
   assert.equal(result.items.length, 100)
   assert.deepEqual(result.items[0], { id: 'common', games: 102, top4: 102, wins: 102, placementSum: 102 })
   assert.equal(result.items[1].id, 'item_100')
+})
+
+test('restored rollups expire both windows by game time and add late cohorts without double-counting', () => {
+  const halfDay = DAY_MS / 2
+  const now = NOW + halfDay
+  const shared = match('VN2_2', NOW - halfDay - 1, ['iron-silver'], [board(2)])
+  const retained = [
+    match('VN2_1', now - 7 * DAY_MS - 1, ['iron-silver'], [board(1, [unit('expired')])]),
+    shared,
+    match('VN2_3', now - 7 * DAY_MS, ['emerald-plus']),
+    match('VN2_4', now - DAY_MS, ['emerald-plus']),
+  ]
+  const added = [
+    match('VN2_5', now - 6 * DAY_MS, ['gold-platinum']),
+    match('VN2_6', now, ['iron-silver']),
+  ]
+  const saved = packMetaRollup(createMetaRollup(retained, SET, NOW), 'private')
+  // Simulate reading consecutive parts from separate Convex rows.
+  const [part] = saved
+  const state = unpackMetaRollup([part.slice(0, 17), part.slice(17)], 'private')
+  const discovered = new Map([
+    ['VN2_1', new Set(['gold-platinum'])],
+    [shared.id, new Set(['iron-silver', 'gold-platinum'])],
+  ])
+  assert.deepEqual(advanceMetaRollup(state, now, discovered, added), [
+    { id: shared.id, cohorts: ['iron-silver', 'gold-platinum'] },
+  ])
+  assert.equal(hasMetaMatch(state, 'VN2_1'), false)
+  const next = getMetaSnapshots(state)
+  const expected = getMetaSnapshots(createMetaRollup([
+    ...retained,
+    { ...shared, cohorts: ['gold-platinum'] },
+    ...added,
+  ], SET, now))
+  assert.deepEqual(next, expected)
+  assert.equal(next.find(row => row.window === '24h' && row.cohort === 'all').matches, 2)
+  assert.equal(next.find(row => row.window === '7d' && row.cohort === 'all').oldestGameAt, now - 7 * DAY_MS)
+
+  const restored = unpackMetaRollup(packMetaRollup(state, 'private'), 'private')
+  assert.deepEqual(advanceMetaRollup(restored, now + 8 * DAY_MS, discovered, []), [])
+  assert.deepEqual(getMetaSnapshots(restored), getMetaSnapshots(createMetaRollup([], SET, now + 8 * DAY_MS)))
+})
+
+test('expiry re-ranks unseen rows and changes the representative lineup even with no new matches', () => {
+  const traits = [trait('Primary', 3, 5), trait('Secondary', 2, 4)]
+  const oldBoard = board(1, [unit('old'), unit('core')], traits)
+  const newBoard = board(4, [unit('new'), unit('core')], traits)
+  const retained = [
+    match('VN2_1', NOW - 7 * DAY_MS, ['emerald-plus'], [oldBoard, { ...oldBoard, placement: 2 }]),
+    match('VN2_2', NOW, ['emerald-plus'], [newBoard]),
+    ...Array.from({ length: 101 }, (_, i) => match(`VN2_${i + 3}`, NOW - (i === 100 ? 0 : 7 * DAY_MS),
+      ['emerald-plus'], [board(5, [unit(`unit_${String(i).padStart(3, '0')}`)])])),
+  ]
+  const state = unpackMetaRollup(packMetaRollup(createMetaRollup(retained, SET, NOW), 'public'), 'public')
+  const overall = () => getMetaSnapshots(state).find(row => row.window === '7d' && row.cohort === 'all')
+  assert.deepEqual(overall().comps[0].lineup, ['core', 'old'])
+  assert.equal(overall().units.some(row => row.id === 'unit_100'), false)
+  advanceMetaRollup(state, NOW + 1, new Map(), [])
+  assert.deepEqual(overall().comps[0].lineup, ['core', 'new'])
+  assert.deepEqual(overall().units.map(row => row.id), ['core', 'new', 'unit_100'])
+  assert.deepEqual(overall().comps[0], {
+    id: 'primary+secondary', games: 1, top4: 1, wins: 0, placementSum: 4,
+    traitIds: ['primary', 'secondary'], lineup: ['core', 'new'],
+  })
+})
+
+test('reuses a rollup only for the same visibility, set and trait grouping', () => {
+  const state = createMetaRollup([match('VN2_1', NOW, ['emerald-plus'])], SET, NOW, new Set(['B', 'a']))
+  const parts = packMetaRollup(state, 'private')
+  assert.equal(unpackMetaRollup(parts, 'public'), null)
+  const loaded = unpackMetaRollup(parts, 'private')
+  assert.equal(canReuseMetaRollup(loaded, SET, [' A ', 'b', 'A']), true)
+  assert.equal(canReuseMetaRollup(loaded, 'TFTSet20', ['a', 'b']), false)
+  assert.equal(canReuseMetaRollup(loaded, SET, ['a', 'c']), false)
 })
