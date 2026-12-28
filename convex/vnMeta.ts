@@ -4,14 +4,17 @@ import { internalAction, internalMutation, internalQuery, query } from './_gener
 import { findActiveSet } from './activeSet'
 import { requireCmsRole } from './cmsAccess'
 import { createCatalogIndex } from './riotPlayer'
-import { buildMetaSnapshots } from './vnMetaAggregate'
+import {
+    advanceMetaRollup, canReuseMetaRollup, createMetaRollup, getMetaSnapshots,
+    hasMetaMatch, packMetaRollup, unpackMetaRollup,
+} from './vnMetaAggregate'
 import { META_DAY_MS, META_WEEK_MS, metaCohort, metaMatch, metaSnapshot, metaVisibility, metaWindow, sampleCohort } from './vnMetaModel'
 import { VN_META_INTERVAL_MS, VnRiotRateLimit, createVnRiotClient, discoverVnCandidates, fetchVnDetails } from './vnMetaRiot'
 import type { Infer } from 'convex/values'
 import type { Doc, Id } from './_generated/dataModel'
 import type { MutationCtx } from './_generated/server'
 import type { MatchCatalog } from './riotPlayer'
-import type { MetaSnapshot, SampleCohort } from './vnMetaModel'
+import type { MetaSnapshot } from './vnMetaModel'
 
 type Visibility = Infer<typeof metaVisibility>
 type Mode = 'off' | Visibility
@@ -87,7 +90,7 @@ async function pruneExpired({ db }: MutationCtx, now: number) {
     ])
 }
 
-type Claim = { status: 'claimed'; startedAt: number; visibility: Visibility; setKey: string } |
+type Claim = { status: 'claimed'; startedAt: number; visibility: Visibility; setKey: string; rollupParts: Array<Id<'vnMetaRollupParts'>> } |
     { status: 'busy' | 'cooldown' | 'already-collected' | 'disabled' | 'missing-key' | 'no-active-set' }
 
 export const beginCollection = internalMutation({
@@ -100,7 +103,13 @@ export const beginCollection = internalMutation({
         await pruneExpired(ctx, now)
 
         const visibility = configuredMode()
-        if (visibility === 'off') return { status: 'disabled' }
+        if (visibility === 'off') {
+            if (current?.rollupParts?.length) {
+                await Promise.all(current.rollupParts.map(id => db.delete('vnMetaRollupParts', id)))
+                await db.patch('vnMetaCollection', current._id, { rollupParts: undefined })
+            }
+            return { status: 'disabled' }
+        }
         if (!riotKey(visibility)) return { status: 'missing-key' }
         if (current && current.nextAttemptAt > now) return { status: 'cooldown' }
         if (current?.publishedSlot === Math.floor(now / VN_META_INTERVAL_MS)) return { status: 'already-collected' }
@@ -110,7 +119,7 @@ export const beginCollection = internalMutation({
         const lease = { startedAt: now, leaseUntil: now + LEASE_MS, nextAttemptAt: now + LEASE_MS }
         if (current) await db.patch('vnMetaCollection', current._id, lease)
         else await db.insert('vnMetaCollection', lease)
-        return { status: 'claimed', startedAt: now, visibility, setKey: active.setKey }
+        return { status: 'claimed', startedAt: now, visibility, setKey: active.setKey, rollupParts: current?.rollupParts ?? [] }
     },
 })
 
@@ -128,7 +137,16 @@ export const getCollectionCatalog = internalQuery({
     },
 })
 
-export const loadMatchSlice = internalQuery({
+export const loadRollupParts = internalQuery({
+    args: { ids: v.array(v.id('vnMetaRollupParts')) },
+    handler: async ({ db }, { ids }): Promise<Array<ArrayBuffer>> => Promise.all(ids.map(async id => {
+        const part = await db.get('vnMetaRollupParts', id)
+        if (!part) throw new Error('Missing VN meta rollup part.')
+        return part.data
+    })),
+})
+
+export const loadBootstrapSlice = internalQuery({
     args: { setKey: v.string(), visibility: metaVisibility, from: v.number(), to: v.number(), cutoff: v.number() },
     handler: ({ db }, { setKey, visibility, from, to, cutoff }): Promise<Array<Doc<'vnMetaMatches'>>> =>
         db.query('vnMetaMatches').withIndex('by_visibility_set_collected', q =>
@@ -154,8 +172,9 @@ export const finishCollection = internalMutation({
             visibility: metaVisibility,
             matches: v.array(metaMatch),
             rejectedIds: v.array(v.string()),
-            updatedCohorts: v.array(v.object({ id: v.id('vnMetaMatches'), cohorts: v.array(sampleCohort) })),
+            updatedCohorts: v.array(v.object({ id: v.string(), cohorts: v.array(sampleCohort) })),
             snapshots: v.array(metaSnapshot),
+            rollup: v.array(v.bytes()),
         })),
     },
     handler: async ({ db }, { startedAt, retryAfterMs = 0, publication }): Promise<boolean> => {
@@ -168,11 +187,24 @@ export const finishCollection = internalMutation({
             await db.patch('vnMetaCollection', current._id, retry)
             return false
         }
-        const { setKey, visibility, matches, rejectedIds, updatedCohorts, snapshots } = publication
+        const { setKey, visibility, matches, rejectedIds, updatedCohorts, snapshots, rollup } = publication
+        const oldParts = current.rollupParts ?? []
+        const rollupParts = await Promise.all(rollup.map(async (data, i) => {
+            const id = oldParts[i]
+            if (!id) return db.insert('vnMetaRollupParts', { data })
+            await db.replace('vnMetaRollupParts', id, { data })
+            return id
+        }))
         await Promise.all([
             ...matches.map(match => db.insert('vnMetaMatches', { ...match, visibility, collectedAt: startedAt })),
             ...rejectedIds.map(id => db.insert('vnMetaRejected', { visibility, setKey, id, expiresAt: startedAt + META_WEEK_MS })),
-            ...updatedCohorts.map(({ id, cohorts }) => db.patch('vnMetaMatches', id, { cohorts })),
+            ...updatedCohorts.map(async ({ id, cohorts }) => {
+                const match = await db.query('vnMetaMatches').withIndex('by_visibility_set_id', q =>
+                    q.eq('visibility', visibility).eq('setKey', setKey).eq('id', id)).unique()
+                if (!match) throw new Error(`Missing retained VN meta match ${id}.`)
+                await db.patch('vnMetaMatches', match._id, { cohorts })
+            }),
+            ...oldParts.slice(rollup.length).map(id => db.delete('vnMetaRollupParts', id)),
             ...snapshots.map(async snapshot => {
                 const { window, cohort } = snapshot
                 const stored = await db.query('vnMetaSnapshots').withIndex('by_visibility_set_window_cohort', q =>
@@ -181,7 +213,7 @@ export const finishCollection = internalMutation({
                 if (stored) await db.replace('vnMetaSnapshots', stored._id, row)
                 else await db.insert('vnMetaSnapshots', row)
             }),
-            db.patch('vnMetaCollection', current._id, { ...retry, publishedSlot: Math.floor(startedAt / VN_META_INTERVAL_MS) }),
+            db.patch('vnMetaCollection', current._id, { ...retry, rollupParts, publishedSlot: Math.floor(startedAt / VN_META_INTERVAL_MS) }),
         ])
         return true
     },
@@ -196,7 +228,7 @@ export const collect = internalAction({
     handler: async (ctx): Promise<CollectionResult> => {
         const claim = await ctx.runMutation(internal.vnMeta.beginCollection, {})
         if (claim.status !== 'claimed') return claim
-        const { startedAt, visibility, setKey } = claim
+        const { startedAt, visibility, setKey, rollupParts } = claim
         const apiKey = riotKey(visibility)
         if (!apiKey) {
             await ctx.runMutation(internal.vnMeta.finishCollection, { startedAt })
@@ -206,44 +238,42 @@ export const collect = internalAction({
         const cutoff = startedAt - META_WEEK_MS
 
         try {
-            const { candidates, seedCount } = await discoverVnCandidates(riot.get, Math.floor(startedAt / VN_META_INTERVAL_MS), cutoff, startedAt)
-            const scope = { setKey, visibility }
-            const [{ catalog, uniqueTraits }, rejected, ...slices] = await Promise.all([
+            const [{ candidates, seedCount }, { catalog, uniqueTraits }, parts] = await Promise.all([
+                discoverVnCandidates(riot.get, Math.floor(startedAt / VN_META_INTERVAL_MS), cutoff, startedAt),
                 ctx.runQuery(internal.vnMeta.getCollectionCatalog, { setKey }),
-                ctx.runQuery(internal.vnMeta.loadRejectedIds, { ...scope, ids: [...candidates.keys()] }),
-                // Bound each query by collection day (at most 12 published jobs/day), independent of game day.
-                ...Array.from({ length: 7 }, (_, day) => {
-                    const from = cutoff + day * META_DAY_MS
-                    return ctx.runQuery(internal.vnMeta.loadMatchSlice, { ...scope, from, to: from + META_DAY_MS, cutoff })
-                }),
+                rollupParts.length ? ctx.runQuery(internal.vnMeta.loadRollupParts, { ids: rollupParts }) : [],
             ])
-            const existing = new Map<string, Doc<'vnMetaMatches'>>()
-            for (const slice of slices) for (const match of slice) existing.set(match.id, match)
+            const scope = { setKey, visibility }
+            let rollup = unpackMetaRollup(parts, visibility)
+            if (!rollup || !canReuseMetaRollup(rollup, setKey, uniqueTraits)) {
+                // Bootstrap once per scope/grouping change. Bound reads by collection day, not game day.
+                const slices = await Promise.all(Array.from({ length: 7 }, (_, day) => {
+                    const from = cutoff + day * META_DAY_MS
+                    return ctx.runQuery(internal.vnMeta.loadBootstrapSlice, { ...scope, from, to: from + META_DAY_MS, cutoff })
+                }))
+                rollup = createMetaRollup(slices.flat(), setKey, startedAt, uniqueTraits)
+            }
+            const activeRollup = rollup
+            const hasMatch = (id: string) => hasMetaMatch(activeRollup, id)
+            const unknownIds = [...candidates.keys()].filter(id => !hasMatch(id))
+            const rejected = unknownIds.length ? await ctx.runQuery(internal.vnMeta.loadRejectedIds, { ...scope, ids: unknownIds }) : []
             const { getItem } = createCatalogIndex(catalog)
-            const { matches, rejectedIds } = await fetchVnDetails(riot.get, candidates, existing, new Set(rejected), {
+            const { matches, rejectedIds } = await fetchVnDetails(riot.get, candidates, hasMatch, new Set(rejected), {
                 setKey,
                 oldestGameAt: cutoff,
                 newestGameAt: startedAt,
                 resolveItemKey: id => getItem(id)?.key?.toLowerCase() ?? id,
             })
 
-            const updatedCohorts: Array<{ id: Id<'vnMetaMatches'>; cohorts: Array<SampleCohort> }> = []
-            for (const [id, cohorts] of candidates) {
-                const match = existing.get(id)
-                if (!match) continue
-                const added = [...cohorts].filter(cohort => !match.cohorts.includes(cohort))
-                if (!added.length) continue
-                match.cohorts.push(...added)
-                updatedCohorts.push({ id: match._id, cohorts: match.cohorts })
-            }
-            const snapshots = buildMetaSnapshots([...existing.values(), ...matches], setKey, startedAt, new Set(uniqueTraits))
+            const updatedCohorts = advanceMetaRollup(rollup, startedAt, candidates, matches)
+            const snapshots = getMetaSnapshots(rollup)
             const published = await ctx.runMutation(internal.vnMeta.finishCollection, {
                 startedAt,
-                publication: { ...scope, matches, rejectedIds, updatedCohorts, snapshots },
+                publication: { ...scope, matches, rejectedIds, updatedCohorts, snapshots, rollup: packMetaRollup(rollup, visibility) },
             })
             const requests = riot.requestCount()
             if (!published) return { status: 'not-published', requests }
-            return { status: 'collected', setKey, requests, seeds: seedCount, candidates: candidates.size, newMatches: matches.length, retainedMatches: existing.size + matches.length }
+            return { status: 'collected', setKey, requests, seeds: seedCount, candidates: candidates.size, newMatches: matches.length, retainedMatches: rollup.matches.size }
         } catch (error) {
             const retryAfterMs = error instanceof VnRiotRateLimit ? error.retryAfterMs : undefined
             await ctx.runMutation(internal.vnMeta.finishCollection, { startedAt, retryAfterMs })
