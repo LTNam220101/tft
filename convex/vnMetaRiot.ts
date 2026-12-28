@@ -208,7 +208,7 @@ export function normalizeVnMatch(id: string, data: RiotMatch, cohorts: Set<Sampl
 export async function fetchVnDetails(
     get: RiotGet,
     candidates: Map<string, Set<SampleCohort>>,
-    existing: ReadonlyMap<string, MetaMatch>,
+    hasMatch: (id: string) => boolean,
     ignoredIds: ReadonlySet<string>,
     scope: MatchScope,
 ) {
@@ -216,7 +216,7 @@ export async function fetchVnDetails(
     const rejectedIds: Array<string> = []
     let detailRequests = 0
     for (const [id, cohorts] of candidates) {
-        if (existing.has(id) || ignoredIds.has(id)) continue
+        if (hasMatch(id) || ignoredIds.has(id)) continue
         if (detailRequests === VN_META_MAX_DETAILS) break
         detailRequests++
         const data = await get<RiotMatch>('sea', `/tft/match/v1/matches/${id}`, true)

@@ -91,7 +91,7 @@ test('balances the request budget, attributes overlapping lobbies, and skips alr
     const { candidates, seedCount } = await discoverVnCandidates(riot.get, 10, SCOPE.oldestGameAt, SCOPE.newestGameAt)
     assert.equal(seedCount, 12)
     assert.deepEqual(candidates.get('VN2_100'), new Set(['iron-silver', 'gold-platinum', 'emerald-plus']))
-    const { matches } = await fetchVnDetails(riot.get, candidates, new Map([['VN2_101', {}]]), new Set(['VN2_102']), SCOPE)
+    const { matches } = await fetchVnDetails(riot.get, candidates, id => id === 'VN2_101', new Set(['VN2_102']), SCOPE)
     assert.equal(calls.length, 42)
     assert.equal(matches.length, 24)
     assert.ok(calls.some(url => url.pathname === '/tft/league/v1/challenger'))
@@ -108,7 +108,7 @@ test('throws on a throttle mid-batch and will not make another request afterward
     }, noPause)
     const candidates = new Map(['VN2_100', 'VN2_101', 'VN2_102'].map(id => [id, COHORTS]))
     const isRateLimited = error => error instanceof VnRiotRateLimit && error.retryAfterMs === 137_000
-    await assert.rejects(fetchVnDetails(riot.get, candidates, new Map(), new Set(), SCOPE), isRateLimited)
+    await assert.rejects(fetchVnDetails(riot.get, candidates, () => false, new Set(), SCOPE), isRateLimited)
     await assert.rejects(riot.get('vn2', '/another-request'), isRateLimited)
     assert.deepEqual(calls.map(raw => new URL(raw).pathname), ['/tft/match/v1/matches/VN2_100', '/tft/match/v1/matches/VN2_101'])
 })

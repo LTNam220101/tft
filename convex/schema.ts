@@ -137,6 +137,7 @@ export default defineSchema({
     visibility: metaVisibility,
     collectedAt: v.number(),
   }).index('by_visibility_set_collected', ['visibility', 'setKey', 'collectedAt'])
+    .index('by_visibility_set_id', ['visibility', 'setKey', 'id'])
     .index('by_game_time', ['gameDateTime']),
   vnMetaRejected: defineTable({
     visibility: metaVisibility,
@@ -156,7 +157,9 @@ export default defineSchema({
     leaseUntil: v.number(),
     nextAttemptAt: v.number(),
     publishedSlot: v.optional(v.number()),
+    rollupParts: v.optional(v.array(v.id('vnMetaRollupParts'))),
   }),
+  vnMetaRollupParts: defineTable({ data: v.bytes() }),
   tftRankTrackedPlayers: defineTable({
     ...trackedIdentity.fields,
     active: v.boolean(),
