@@ -1,4 +1,5 @@
 import { createCatalogIndex } from './riotPlayer.ts'
+import { RECAP_RANKED_WINDOW, RECAP_SESSION_GAP_MINUTES } from './yearRecapModel.ts'
 import type { MatchCatalog } from './riotPlayer'
 import type { RecapMatch, RecapSummary } from './yearRecapModel'
 
@@ -10,6 +11,7 @@ type Comp = Results & { ids: Array<string>; setKey: string | null }
 type Analytics = NonNullable<RecapSummary['analytics']>
 type Stories = NonNullable<Analytics['stories']>
 type Comparisons = NonNullable<Analytics['comparisons']>
+type Habits = NonNullable<Analytics['habits']>
 type RankedSets = Comparisons['rankedSets']
 type Unit = RecapMatch['units'][number]
 type AssetKind = 'units' | 'traits' | 'items'
@@ -39,6 +41,7 @@ type ScopeAccumulator = {
 
 const HOUR_MS = 3_600_000
 const DAY_MS = 24 * HOUR_MS
+const SESSION_GAP_MS = RECAP_SESSION_GAP_MINUTES * 60_000
 const MAX_RARE_GAMES = 2
 const MIN_BUILD_GAMES = 3
 const MIN_RANKED_GAMES = 10
@@ -230,6 +233,109 @@ function formatBoard({ units, loadouts, at, setKey, placement, threeStars }: Boa
     }
 }
 
+function createRankedProgress() {
+    const first: Results = { games: 0, placement: 0, topFour: 0, wins: 0 }
+    let firstWindowStart = 0, firstWindowEnd = 0
+    const latest: Array<Pick<RecapMatch, 'at' | 'placement'>> = []
+    let totalRanked = 0
+
+    function formatWindow({ games, placement, topFour, wins }: Results, firstAt: number, lastAt: number) {
+        return { games, avgPlacement: placement / games, topFour, wins, firstAt, lastAt }
+    }
+
+    return {
+        add(at: number, placement: number, isTopFour: boolean, isWin: boolean) {
+            if (totalRanked < RECAP_RANKED_WINDOW) {
+                if (totalRanked === 0) firstWindowStart = at
+                firstWindowEnd = at
+                recordResult(first, placement, isTopFour, isWin)
+                latest.push({ at, placement })
+            } else {
+                const sample = latest[totalRanked % RECAP_RANKED_WINDOW]
+                sample.at = at
+                sample.placement = placement
+            }
+            totalRanked++
+        },
+        finish(): Habits['rankedProgress'] {
+            if (totalRanked < 2 * RECAP_RANKED_WINDOW) return { totalRanked, early: null, late: null }
+
+            const next = totalRanked % RECAP_RANKED_WINDOW
+            const last = (next + RECAP_RANKED_WINDOW - 1) % RECAP_RANKED_WINDOW
+            const recent: Results = { games: 0, placement: 0, topFour: 0, wins: 0 }
+            for (const { placement } of latest) recordResult(recent, placement, placement <= 4, placement === 1)
+            return {
+                totalRanked,
+                early: formatWindow(first, firstWindowStart, firstWindowEnd),
+                late: formatWindow(recent, latest[next].at, latest[last].at),
+            }
+        },
+    }
+}
+
+function createSessions() {
+    let count = 0, mostGames = 0
+    let games = 0, startedAt = 0, lastMatchAt = 0
+    let lastSeconds: number | null = null
+    let lastWasWin = false
+    const longest = { startedAt: 0, lastMatchAt: 0, games: 0, spanSeconds: 0, estimatedEnd: false }
+    const afterWins = { observed: 0, continued: 0 }
+    const afterNonWins = { observed: 0, continued: 0 }
+
+    function span() {
+        return (lastMatchAt - startedAt) / 1000 + (lastSeconds ?? 0)
+    }
+
+    function isLongest(spanSeconds: number) {
+        // A full tie keeps the earliest session because the stream is chronological.
+        return longest.games === 0 || spanSeconds > longest.spanSeconds ||
+            (spanSeconds === longest.spanSeconds && games > longest.games)
+    }
+
+    return {
+        add(at: number, seconds: number | null, isWin: boolean) {
+            const continues = count > 0 && at - lastMatchAt < SESSION_GAP_MS
+            if (count > 0) {
+                const previous = lastWasWin ? afterWins : afterNonWins
+                previous.observed++
+                if (continues) previous.continued++
+                else {
+                    const spanSeconds = span()
+                    if (isLongest(spanSeconds)) {
+                        longest.startedAt = startedAt
+                        longest.lastMatchAt = lastMatchAt
+                        longest.games = games
+                        longest.spanSeconds = spanSeconds
+                        longest.estimatedEnd = lastSeconds !== null
+                    }
+                    mostGames = Math.max(mostGames, games)
+                }
+            }
+            if (!continues) {
+                count++
+                games = 0
+                startedAt = at
+            }
+            games++
+            lastMatchAt = at
+            lastSeconds = seconds
+            lastWasWin = isWin
+        },
+        finish(): Habits['sessions'] {
+            const spanSeconds = span()
+            return {
+                count,
+                mostGames: Math.max(mostGames, games),
+                longest: count === 0 ? null : isLongest(spanSeconds)
+                    ? { startedAt, lastMatchAt, games, spanSeconds, estimatedEnd: lastSeconds !== null }
+                    : { ...longest },
+                afterWins: { ...afterWins },
+                afterNonWins: { ...afterNonWins },
+            }
+        },
+    }
+}
+
 function createScopeAccumulator(): ScopeAccumulator {
     let games = 0, durationSeconds = 0, timedGames = 0, wins = 0, topFour = 0, placementTotal = 0
     let winStreak = 0, bottomFourStreak = 0, consecutiveWins = 0, consecutiveBottomFours = 0
@@ -252,11 +358,15 @@ function createScopeAccumulator(): ScopeAccumulator {
     const units = new Map<string, UnitUsage>(), traits = new Map<string, Usage>(), items = new Map<string, Usage>()
     const comps = new Map<string, Comp>()
     const details = createDetailsAccumulator()
+    const rankedProgress = createRankedProgress()
+    const sessions = createSessions()
 
     return {
         add(match, { month, utcDate, vietnamDay, heatmapSlot, units: boardUnits, threeStars, threeStarCopies, traits: boardTraits, trio, carry }) {
             const { at, seconds, placement, setKey, damage } = match
             const isTopFour = placement <= 4, isWin = placement === 1
+            if (match.queueId === RANKED_TFT_QUEUE_ID) rankedProgress.add(at, placement, isTopFour, isWin)
+            sessions.add(at, seconds, isWin)
             if (lastPlacement !== null && lastPlacement >= 7) {
                 bounceChances++
                 if (isWin) bounceWins++
@@ -382,6 +492,7 @@ function createScopeAccumulator(): ScopeAccumulator {
                 ...summary,
                 analytics: {
                     comparisons: { builds: buildComparisons, rankedSets, bestSetKey },
+                    habits: { rankedProgress: rankedProgress.finish(), sessions: sessions.finish() },
                     monthly: monthly.flatMap((row, month) => row.games > 0 ? [{
                         month, games: row.games, placementTotal: row.placement, topFour: row.topFour, wins: row.wins,
                     }] : [],
